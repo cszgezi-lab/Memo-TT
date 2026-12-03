@@ -490,9 +490,14 @@ export class SummaryEngine {
     const wireFocusSpec = serializableFocusSpec(child.focusSpec);
     const effectiveRules = child.rules ?? child.focusSpec?.rules ?? child.focusSpec?.focusRules ?? null;
     const writingPreset=summaryPresetFromRules(effectiveRules);
+    const readingConfig = effectiveRules?.narrativeExtraction ?? '';
     const outputContract = clone(SUMMARY_OUTPUT_CONTRACT);
-    const sourceUnits = estimateUnits(JSON.stringify(summarySources(child.sourceMessages)));
-    const bridgeUnits = estimateUnits(JSON.stringify(summarySources(bridgeMessages)));
+    const wireSourceMessages = summarySources(child.sourceMessages);
+    const wireBridgeMessages = summarySources(bridgeMessages);
+    const visibleSources = readingConfig ? summaryKnowledgeSources(wireSourceMessages, readingConfig) : wireSourceMessages;
+    const visibleBridge = readingConfig ? summaryKnowledgeSources(wireBridgeMessages, readingConfig) : wireBridgeMessages;
+    const sourceUnits = estimateUnits(JSON.stringify(visibleSources));
+    const bridgeUnits = estimateUnits(JSON.stringify(visibleBridge));
     const focusRules = { focusSpec: wireFocusSpec, focus: focusForChild.focus, rules: effectiveRules, configVersion: child.configVersion, rulesVersion: child.rulesVersion };
     const focusRulesUnits = estimateUnits(JSON.stringify(writingPreset?{...focusRules,rules:effectiveRules.recordingRules}:focusRules));
     const schemaUnits = writingPreset?estimateUnits(JSON.stringify(applySummaryPreset(moduleSummaryContract(outputContract),writingPreset))+writingPreset.instructions):estimateUnits(JSON.stringify(outputContract));
@@ -507,8 +512,8 @@ export class SummaryEngine {
     const configuredLimit = Math.min(declaredLimit, this.requestSafetyUnits ?? declaredLimit);
     const contentQuota = Math.max(0, configuredLimit - sourceUnits - bridgeUnits - focusRulesUnits - schemaUnits - 1500);
     const context = relevantRecords
-      ? await this._existingContext(child.scope, { sourceMessages: child.sourceMessages, bridgeMessages, budgetUnits: contentQuota, currentOnly, relevantRecords, authoritativeRecords, signal })
-      : await this._existingContext(child.scope, { sourceMessages: child.sourceMessages, bridgeMessages, budgetUnits: contentQuota, currentOnly, authoritativeRecords, signal });
+      ? await this._existingContext(child.scope, { sourceMessages: visibleSources, bridgeMessages: visibleBridge, budgetUnits: contentQuota, currentOnly, relevantRecords, authoritativeRecords, signal })
+      : await this._existingContext(child.scope, { sourceMessages: visibleSources, bridgeMessages: visibleBridge, budgetUnits: contentQuota, currentOnly, authoritativeRecords, signal });
     const committedRevision = typeof this.repository.getCommittedRevision === 'function' ? await this.repository.getCommittedRevision(child.scope) : child.expectedRevision;
     const budget = {
       limitUnits: configuredLimit,
@@ -596,7 +601,12 @@ export class SummaryEngine {
     // accounting or a claim about tokenizer behavior.
     // Optional previous memories must fit after the complete prompt,
     // not consume the room reserved for schema and source evidence.
-    const wireUnits=()=>estimateModelInputUnits(typeof this.model.providerPayload==='function'?this.model.providerPayload(request):request);
+    let lastMeasuredPayload = null, lastMeasuredUnits = 0;
+    const wireUnits = () => {
+      lastMeasuredPayload = typeof this.model.providerPayload === 'function' ? this.model.providerPayload(request) : null;
+      lastMeasuredUnits = estimateModelInputUnits(lastMeasuredPayload ?? request);
+      return lastMeasuredUnits;
+    };
     while(wireUnits()>configuredLimit){
       const entries=Object.entries(request.relevantRecords).filter(([,rows])=>Array.isArray(rows)&&rows.length);
       if(!entries.length)break;
@@ -617,8 +627,7 @@ export class SummaryEngine {
     }
     if (typeof this.model.providerPayload === 'function') {
       budget.measurement = 'model_visible_prompt_estimate_units';
-      const providerPayload = this.model.providerPayload(request);
-      const providerPayloadUnits = estimateModelInputUnits(providerPayload);
+      const providerPayloadUnits = lastMeasuredPayload ? lastMeasuredUnits : estimateModelInputUnits(this.model.providerPayload(request));
       // Keep the diagnostic local-only. It must not become an enumerable
       // field in the measured/final provider payload.
       defineModelAlias(budget, 'providerPayloadUnits', providerPayloadUnits);
