@@ -824,7 +824,7 @@ export class MemoryRepository {
     const rows=[...(Array.isArray(catalog.value)?catalog.value:[]).filter(r=>r.operationId!==operationId),entry];
     let total=rows.reduce((n,r)=>n+r.bytes,0);
     const parent=operationId.split('/child-')[0];
-    while(rows.length>24||total>32*1024*1024||rows.length>1&&rows[0].updatedAt<this.now()-7*86400000){
+    while(rows.length>48||total>32*1024*1024||rows.length>1&&rows[0].updatedAt<this.now()-7*86400000){
       const index=rows.findIndex(r=>r.operationId!==operationId&&r.operationId!==parent);
       if(index<0)break;
       const [old]=rows.splice(index,1);total-=old.bytes;
