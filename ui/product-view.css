@@ -507,6 +507,14 @@
 #memo-product-shell .memo-extraction-item button{min-height:44px;padding:6px 9px;font-size:13px}
 #memo-product-shell [data-extraction-editor]{margin-top:12px;padding-top:12px;border-top:1px solid var(--memo-border)}
 #memo-product-shell [data-extraction-kind]{max-width:160px}
+#memo-product-shell .memo-extraction-toolbar{margin:10px 0 8px;gap:8px;flex-wrap:wrap}
+#memo-product-shell .memo-extraction-presets{display:grid;gap:6px;margin:6px 0 10px;padding:8px 10px;border:1px dashed var(--memo-border);border-radius:8px}
+#memo-product-shell .memo-extraction-presets>.memo-help{margin:0}
+#memo-product-shell .memo-extraction-presets .memo-actions{margin:0;gap:6px;flex-wrap:wrap}
+#memo-product-shell .memo-extraction-presets button{min-height:36px;padding:5px 10px;font-size:12px}
+#memo-product-shell [data-view="extraction"] textarea[data-extraction-tags]{font-family:monospace}
+#memo-product-shell .memo-extraction-shortcut{margin-top:8px}
+#memo-product-shell .memo-inline-link{display:inline;padding:0 2px;min-height:auto;border:0;background:none;color:var(--memo-accent);font:inherit;text-decoration:underline;cursor:pointer;box-shadow:none}
 
 /* WebView-local confirmation: native TT 2.2 confirm is denied by host ACL. */
 .memo-confirm{box-sizing:border-box;width:min(440px,calc(100% - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #777;border-radius:12px;padding:20px;background:var(--SmartThemeBlurTintColor,#20252e);color:var(--SmartThemeBodyColor,#eee);font:inherit;box-shadow:0 8px 40px #0008}
