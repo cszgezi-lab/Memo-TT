@@ -280,9 +280,17 @@ export function createProductApplication({ host = globalThis, adapter = null, co
     const waiting=queuedRequests.values().next().value;
     const notice=waiting?`${({summary:'总结',supplement:'辅助整理',assistant:'助手',dynamicPersona:'动态人设'})[waiting.modelRole]??'聊天请求'}：${waiting.reason==='queue_foreground'?'等待当前聊天回复结束':waiting.reason==='queue_busy'?'等待同一接口上一条请求完成':`接口${waiting.reason==='queue_rpm'?'每分钟限额已满':'异常后冷却'}，本次等待约 ${Math.max(1,Math.ceil(waiting.retryDelayMs/1000))} 秒`}；可停止等待`:'';
     if(state.requestQueueNotice!==notice){state.requestQueueNotice=notice;notify();}
-    let run=transportRuns.get(id);
+    const isTerminal=['complete','failed','canceled'].includes(event.phase);
+    const tracked=transportRuns.get(id);
+    const shouldLog=Boolean(tracked)
+      || event.level==='error' || event.level==='warning'
+      || event.phase==='failed' || event.phase==='canceled'
+      || (event.phase==='queued' && ((event.details?.retryDelayMs??0)>0 || ['queue_rpm','queue_cooldown'].includes(event.details?.reason)))
+      || (event.phase==='complete' && Number(event.details?.status)>=400);
+    if(!shouldLog)return;
+    let run=tracked;
     if(!run){run=runtimeLog.start('transport',{requestId:id,purpose:event.details.purpose});transportRuns.set(id,run);}
-    trackDiagnostic(run.then(runId=>runtimeLog.record({run:runId,task:'transport',...event})).finally(()=>{if(['complete','failed','canceled'].includes(event.phase))transportRuns.delete(id);}));
+    trackDiagnostic(run.then(runId=>runtimeLog.record({run:runId,task:'transport',...event})).finally(()=>{if(isTerminal)transportRuns.delete(id);}));
   });
   
   const stopErrorBoundary=installDiagnosticBoundary(host,(error,options)=>void reportError(error,options));

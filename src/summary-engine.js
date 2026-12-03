@@ -139,8 +139,6 @@ function modelEnvelope(request) {
   if (request.kind==='ShiyiSummaryRequest' && !request.summaryStage && value.extractionContext?.outputContract) {
     value.extractionContext = { ...value.extractionContext, outputContract: applySummaryPreset(moduleSummaryContract(value.extractionContext.outputContract),preset) };
     value.extractionContext.outputContract.knowledgeEvidenceTransport=SUMMARY_KNOWLEDGE_EVIDENCE_RULE;
-    value.extractionContext.outputContract.partialKnowledgeExample='部分获知示例（不是剧情）：人物只看到桌上已有成品菜，没看见烹饪。应有known“桌上已有成品菜”，access“只见成品，未见烹饪、配料和制作者”；若原文明说不知道制作者，可另有explicitly_unaware。不能只写不知道谁做菜，而遗漏此人确实看到的成品。把这个原则用于本批实际原文，不复制示例事实。';
-    value.extractionContext.outputContract.knowledgeCueRules='段号p1不是宿主fragmentId，不填入sourceRefs或summaryView.fragmentId；它仅填在acquisitionEvidence的part字段。knowledgeCues只标出原文中可能含获知/明确未知/感知限制的段号，不是判断或完整清单。按原文顺序检查：谁获得了哪项具体信息、哪些内容仍未获知，后来是否出现新的告知或亲见。对只获得部分信息的人，保留已获得的具体部分及access中的限制，不能只写其不知情而抹掉实际获知。明确不知情到后来获知分别记录各自时间/来源，不覆盖历史；没提及者不推定状态。不要因关键词给所有在场者补知情，也不要为减少校对省略有效记录。';
     value.sourceMessages=summaryKnowledgeSources(value.sourceMessages,request.extractionContext?.rules?.narrativeExtraction);
     value.bridgeMessages=summaryKnowledgeSources(value.bridgeMessages,request.extractionContext?.rules?.narrativeExtraction);
     if(request.extractionContext?.rules?.narrativeExtraction||value.sourceMessages?.some(m=>m._reading))value.extractionContext.outputContract.readingRule=NARRATIVE_READING_RULE;
@@ -184,25 +182,17 @@ const FORMAT_RECOVERY_RULE='上次完整返回的正文未形成有效的总结 
 // Numeric-only accounting of the actual dispatch payload. Section sizes are
 // characters inside message content, not tokens. HTTP escaping is separate;
 // neither source text nor preset words are retained by the diagnostic.
-function summarySizeDetails(payload,serialized){
+function summarySizeDetails(payload){
   if(!payload?.messages?.every(m=>typeof m.content==='string'))return {};
-  const messageContentChars=payload.messages.reduce((n,m)=>n+m.content.length,0);
-  const toolSchemaChars=payload.tools?JSON.stringify(payload.tools).length:0;
-  const result={messageContentChars,toolSchemaChars,transportOverheadChars:serialized.length-messageContentChars-toolSchemaChars};
   const user=payload.messages.find(m=>m.role==='user');let envelope;
-  try{envelope=JSON.parse(user?.content);}catch{return result;}
-  if(!Array.isArray(envelope?.sourceMessages))return result;
-  const chars=value=>JSON.stringify(value).length;
+  try{envelope=JSON.parse(user?.content);}catch{return {};}
+  if(!Array.isArray(envelope?.sourceMessages))return {};
   const armorInputChars=payload._armorInputChars??0;
-  const baseSystemChars=payload.messages.filter(m=>m.role==='system').reduce((n,m)=>n+m.content.length,0)-(payload._armorSystemChars??armorInputChars);
-  Object.assign(result,{sentSourceTextChars:envelope.sourceMessages.reduce((n,m)=>n+(typeof m.text==='string'?m.text.length:0),0),
-    sourceSectionChars:chars(envelope.sourceMessages),bridgeSectionChars:chars(envelope.bridgeMessages??[]),
-    historySectionChars:chars(envelope.relevantRecords??{}),schemaSectionChars:chars(envelope.extractionContext?.outputContract??envelope.outputContract??{}),
-    baseSystemChars,armorInputChars});
-  result.otherPromptChars=messageContentChars-result.sourceSectionChars-result.bridgeSectionChars-result.historySectionChars-result.schemaSectionChars-baseSystemChars-armorInputChars;
-  // Unknown repair envelopes can omit sections; never publish misleading sums.
-  if(result.otherPromptChars<0)return {messageContentChars,toolSchemaChars,transportOverheadChars:result.transportOverheadChars};
-  return result;
+  return {
+    sentSourceTextChars:envelope.sourceMessages.reduce((n,m)=>n+(typeof m.text==='string'?m.text.length:0),0),
+    schemaSectionChars:JSON.stringify(envelope.extractionContext?.outputContract??envelope.outputContract??{}).length,
+    ...(armorInputChars?{armorInputChars}:{}),
+  };
 }
 
 function modelInvoker(model,{armor=null,preferBuffered=false,preferStreaming=false}={}) {
@@ -216,6 +206,8 @@ function modelInvoker(model,{armor=null,preferBuffered=false,preferStreaming=fal
     // second, independently estimated request.
     invoke.providerPayload = (request) => {
       const envelope=modelEnvelope(request);
+      const baseSystem=request.kind==='ShiyiSummaryRequest'&&!request.summaryStage ? (summaryPresetFromRules(request.extractionContext?.rules)?`${PRESET_TRANSPORT_GUARD}\n${summaryPresetFromRules(request.extractionContext.rules).instructions}`:moduleSummaryInstructions) : request.instructions;
+      const systemContent=(request.kind==='ShiyiSummaryRequest'&&!request.summaryStage?compactSummarySystem(baseSystem,PRESET_TRANSPORT_GUARD):baseSystem)+(request.formatRecovery===true?'\n\n'+FORMAT_RECOVERY_RULE:'');
       let payload={
       model: model.profile?.model,
       ...summaryReasoningOptions(model.profile),
@@ -224,11 +216,10 @@ function modelInvoker(model,{armor=null,preferBuffered=false,preferStreaming=fal
         ? { max_tokens: request.effectiveMaxTokens }
         : model.profile?.maxTokens > 0 ? { max_tokens: model.profile.maxTokens } : {}),
       messages: [
-        { role: 'system', content: (request.kind==='ShiyiSummaryRequest'&&!request.summaryStage ? (summaryPresetFromRules(request.extractionContext?.rules)?`${PRESET_TRANSPORT_GUARD}\n${summaryPresetFromRules(request.extractionContext.rules).instructions}`:moduleSummaryInstructions) : request.instructions)+(request.formatRecovery===true?'\n\n'+FORMAT_RECOVERY_RULE:'') },
+        { role: 'system', content: systemContent },
         { role: 'user', content: JSON.stringify(envelope) },
       ],
       };
-      if(request.kind==='ShiyiSummaryRequest'&&!request.summaryStage)payload.messages[0].content=compactSummarySystem(payload.messages[0].content,PRESET_TRANSPORT_GUARD);
       const unarmoredChars=payload.messages.reduce((n,m)=>n+m.content.length,0);
       const unarmoredSystemChars=payload.messages.filter(m=>m.role==='system').reduce((n,m)=>n+m.content.length,0);
       payload=applySummaryArmor(payload,armor);
@@ -815,10 +806,11 @@ export class SummaryEngine {
           providerPayload=model.providerPayload?.(request)??null;units=estimateModelInputUnits(providerPayload??request);
         }
         if(units>requestLimit)throw new ShiyiError('本次模型输入超过设置的输入预算；已返回结果保留，尚未发送该请求','INPUT_BUDGET_EXCEEDED',{...baseDetails,reason:'input_budget_exceeded',stage:'prepare',inputLimit:requestLimit,inputUnits:units});
-        const wireContract=providerPayload?._outputContract??request.extractionContext?.outputContract;
         if(providerPayload?._readingReport)emit('reading',providerPayload._readingReport,providerPayload._readingReport.readingFallbacks?'warning':'info');
         const serializedProvider=providerPayload?JSON.stringify(providerPayload):null;
-        emit('request',{...baseDetails,...(serializedProvider===null?{}:{requestChars:serializedProvider.length,requestBytes:new TextEncoder().encode(serializedProvider).length,...summarySizeDetails(providerPayload,serializedProvider)}),summaryStage:request.summaryStage,modelRole:request.summaryRole??'summary',streaming:providerPayload?.stream===true,sourceInputUnits:providerPayload?._sourceInputUnits??estimateUnits(JSON.stringify(request.sourceMessages??[])),historyInputUnits:estimateUnits(JSON.stringify(request.relevantRecords??{})),schemaInputUnits:estimateUnits(JSON.stringify(wireContract??request.outputContract??{})),bridgeInputUnits:estimateUnits(JSON.stringify(request.bridgeMessages??[])),inputUnits:units,maxTokens:providerPayload?.max_tokens??0,recoveryCalls});
+        const readingReport=providerPayload?._readingReport;
+        const compactReading=readingReport?{readingOriginalChars:readingReport.readingOriginalChars,readingOutputChars:readingReport.readingOutputChars,...(readingReport.readingFilteredChars?{readingFilteredChars:readingReport.readingFilteredChars}:{}),...(readingReport.readingFallbacks?{readingFallbacks:readingReport.readingFallbacks}:{})}:{};
+        emit('request',{...baseDetails,...compactReading,...(serializedProvider===null?{}:{requestChars:serializedProvider.length,...summarySizeDetails(providerPayload)}),summaryStage:request.summaryStage,modelRole:request.summaryRole??'summary',streaming:providerPayload?.stream===true,inputUnits:units,maxTokens:providerPayload?.max_tokens??0,...(recoveryCalls?{recoveryCalls}:{})});
         const started=this.now();state.requests++;childCalls++;
         try{
           try{return await model(request,{signal,requestId:baseDetails.requestId,purpose,bypassForeground:true,...(parallel??{})});}

@@ -9,6 +9,19 @@ import { errorDiagnostics } from '../diagnostics.js';
 import { qualityTargets } from '../product-quality-plan.js';
 import { runStorageOperation } from '../reliable-storage.js';
 
+const QUIET_SUMMARY_PHASES = new Set(['preparation', 'plan', 'range', 'response_saved', 'floors', 'commit']);
+export function shouldRecordSummaryDiagnostic(event) {
+  if (!event) return false;
+  if (event.level === 'error' || event.level === 'warning') return true;
+  if (QUIET_SUMMARY_PHASES.has(event.phase)) return false;
+  if (event.phase === 'reading') return Boolean(event.details?.readingFallbacks);
+  if (event.phase === 'normalize') return false;
+  if (event.phase === 'character_details') return Boolean(event.details?.rejectedDialogues);
+  if (event.phase === 'validate') return Boolean(event.details?.sourceTimeCorrections);
+  if (event.phase === 'wait_complete') return (event.details?.timerLagMs ?? 0) >= 5000;
+  return true;
+}
+
 /** summary orchestration. Dependencies are limited by service-contracts.js. */
 export function createSummaryService(appScope) {
 let parallelPreview=null;
@@ -328,9 +341,14 @@ async function runParallel(options,diagnosticRun,queuedPlan=null){
           await saveRow(row);check();
           if(pauseError){await saveRow({...row,status:'queued',freshStart:true});return;}
           generating=true;
+          let rowModelMs=null;
           const result=await runtime.generate(row,{signal:op.signal,parallelGroup:group,parallelLimit:concurrency,onDiagnostic:event=>{
             if(event.phase==='request'&&event.level==='info')requests++;
-            appScope.runtimeLog.record({run:diagnosticRun,task:'summary',...event,details:{...event.details,batchNumber:row.number}});
+            if(event.phase==='wait_complete'&&Number.isSafeInteger(event.details?.modelMs))rowModelMs=event.details.modelMs;
+            if(!shouldRecordSummaryDiagnostic(event))return;
+            const mergedModelMs=['response','repair_response'].includes(event.phase)&&rowModelMs!==null?{modelMs:rowModelMs}:{};
+            if(['response','repair_response'].includes(event.phase))rowModelMs=null;
+            appScope.runtimeLog.record({run:diagnosticRun,task:'summary',...event,details:{...mergedModelMs,...event.details,batchNumber:row.number}});
           }});
           generating=false;
           const save=saveTail.then(async()=>{
@@ -515,7 +533,7 @@ async function summarizeTask({count,startIndex,endIndex,batchSize,focus='',trigg
         const planById=new Map(planned.map(p=>[p.id,p]));
         await appScope.workspace.write('summary-batches',[...list.map(b=>planById.get(b.id)??b),...planned.filter(p=>!list.some(b=>b.id===p.id))]);op.check();
       }
-      appScope.runtimeLog.record({run:diagnosticRun,task:'summary',phase:'queue_plan',details:{trigger,startIndex:plan.startIndex,endIndex:plan.endIndex,batchSize:plan.batchSize,plannedBatches:planned.length}});
+      if(planned.length>1)appScope.runtimeLog.record({run:diagnosticRun,task:'summary',phase:'queue_plan',details:{trigger,startIndex:plan.startIndex,endIndex:plan.endIndex,batchSize:plan.batchSize,plannedBatches:planned.length}});
       for(let i=0;i<planned.length;i++){
         remainingPlanned=planned.length-i-1;
         op.check();const item=planned[i],continuing=resume&&!item.freshStart&&Boolean(item.operationId),operationId=continuing?item.operationId:makeId('product-summary');
@@ -530,17 +548,24 @@ async function summarizeTask({count,startIndex,endIndex,batchSize,focus='',trigg
         await appScope.readBatches(await appScope.core.readMemoryView());
         const displayNumber=numberedSummaryBatches(appScope.state.batches).find(b=>b.id===item.id)?.displayNumber??i+1;
         appScope.state.progress=`第 ${i+1}/${planned.length} 批 · 已读取 #${item.startIndex}–${item.endIndex}，共 ${range.count} 楼`;
-        appScope.runtimeLog.record({run:diagnosticRun,task:'summary',phase:'range',details:{batchNumber:displayNumber,startIndex:item.startIndex,endIndex:item.endIndex,sourceCount:range.count,...range.readStats}});
         appScope.summaryFeedback('running',`正在总结 ${appScope.state.progress}`,trigger);
         currentBatch={...currentBatch,freshStart:false};
         await appScope.workspace.update('summary-batches',rows=>rows.map(b=>b.id===item.id?currentBatch:b),[]);op.check();
+        let lastRequestModelMs=null;
         const result=await appScope.core.startSummary({focus,confirmedFocus:true,trigger,operationId,resume:continuing,excludeOperations:[...currentBatch.attempts,...(currentBatch.excludeOperations??[])],requireFloorSummaries:true,allowInvalidToolRetry,onDiagnostic:event=>{
           // A settings edit during the request applies to future work. It must
           // not append another paid review/merge after a two-pass generation.
           usedVerification ||= event.details.purpose==='summary_verification';
           if(event.phase==='request'&&event.level==='info')firstRequestAt??=Date.now();
-          if(event.phase==='wait_complete')modelMs+=event.details.modelMs??0;
-          appScope.runtimeLog.record({run:diagnosticRun,task:'summary',...event,details:{...event.details,batchNumber:displayNumber}});
+          if(event.phase==='wait_complete'){
+            modelMs+=event.details.modelMs??0;
+            if(Number.isSafeInteger(event.details?.modelMs))lastRequestModelMs=event.details.modelMs;
+          }
+          if(shouldRecordSummaryDiagnostic(event)){
+            const mergedModelMs=['response','repair_response'].includes(event.phase)&&lastRequestModelMs!==null?{modelMs:lastRequestModelMs}:{};
+            if(['response','repair_response'].includes(event.phase))lastRequestModelMs=null;
+            appScope.runtimeLog.record({run:diagnosticRun,task:'summary',...event,details:{...mergedModelMs,...event.details,batchNumber:displayNumber}});
+          }
           if(op.token!==appScope.epoch||op.signal.aborted)return;
           const phase=event.phase==='commit'?'saving':['response','normalize','character_details','floors','validate','repair_complete'].includes(event.phase)?'validating':event.phase==='retry_wait'?'waiting':event.phase==='request'&&event.level==='info'?'composing':null;
           if(phase)appScope.summaryMonitor(op,{phase,...(Number.isSafeInteger(event.details.requestNumber)?{requestNumber:event.details.requestNumber}:{})});

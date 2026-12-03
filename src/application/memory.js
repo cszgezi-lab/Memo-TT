@@ -58,7 +58,9 @@ async function refresh({savedOnly=false,recheckSources=false,boundOnly=false,sum
     appScope.sourcePrefixVerified=!savedOnly&&(validity.totalCount===null&&!appScope.sourceEventRelevant('SOURCE_REFRESH')||Array.isArray(liveChat)&&liveChat.length===validity.totalCount&&!validity.invalidKeys.length&&!validity.unknownKeys.length&&(validity.messages??[]).every(m=>{
       return appScope.core.matchesLiveSource(m,liveChat[m.index]);
     }));
-    appScope.runtimeLog.record({task:'background',phase:'reading',details:{stage:'prepare',...validity.readStats}});
+    if(validity.invalidKeys?.length||validity.unknownKeys?.length){
+      appScope.runtimeLog.record({task:'background',phase:'reading',level:'warning',details:{stage:'prepare',...validity.readStats}});
+    }
     const valid = new Set(validity.validKeys);
     const filtered = savedOnly ? view.records??{} : Object.fromEntries(Object.entries(view.records ?? {}).map(([key, records]) => [key, Array.isArray(records) ? records.filter(record => (record.sourceRefs ?? []).every(ref => valid.has(sourceKey(ref)))) : records]));
     const all=Object.values(view.records?.history??{}).flatMap(h=>MEMORY_CATEGORIES.flatMap(k=>h.categories?.[k]??[]));
