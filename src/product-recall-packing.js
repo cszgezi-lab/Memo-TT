@@ -5,6 +5,7 @@ import { dictionaryQuery } from './product-dictionary.js';
 import { foldName } from './persona-identity.js';
 import { sceneClockFromMessages } from './temporal.js';
 import { evidenceTerms } from './source-recall-evidence.js';
+import { narrativeEvidence, withoutPrivateSpeech } from './memory-evidence.js';
 
 // Wall time includes time in background or with the process suspended. It is
 // not CPU time. Older logs without this probe cannot recover that distinction.
@@ -65,12 +66,143 @@ export function sceneRecallQuery(messages=[],sceneMessages=[]) {
   const trusted=rawAt>=0&&!staleAnchor&&!(followingReply&&requestTurn&&!requestTurn.includes(raw));
   const intent=trusted?raw:requestTurn||fallback;
   const source=trusted?'chat_source':requestTurn?'request_before_rules':'request_user';
-  if(!trusted&&!requestTurn)return {intent,context:'',characterContext:'',source};
+  if(!trusted&&!requestTurn)return {intent,context:'',characterContext:'',sceneContext:'',source};
   const prior=(latest?.role==='assistant'&&!trusted?sceneMessages:sceneMessages.slice(0,-1)).filter(m=>m?.role==='assistant').at(-1);
   const summaries=[...String(prior?.text??'').matchAll(/<summary>([\s\S]*?)<\/summary>/giu)];
   const continuation=/昨天|前天|上次|刚才|之前|那(?:个|些|两)|这(?:个|些)|继续|接着|帮忙|委托|答应|约定/u.test(intent);
-  const context=continuation?String(summaries.at(-1)?.[1]??'').replace(/<[^>]*>/gu,'').trim().slice(0,500):'';
-  return {intent,context,characterContext:'',source};
+  const summaryText=String(summaries.at(-1)?.[1]??'').replace(/<[^>]*>/gu,'').trim().slice(0,500);
+  const context=continuation?summaryText:'';
+  // Extract a bounded, clean narrative slice from the immediately preceding
+  // assistant turn solely to detect active on-stage actors and ongoing topics
+  // (never fed raw into full-character expansion).
+  const rawPrior=String(prior?.text??'');
+  const cleanedPrior=narrativeEvidence(withoutPrivateSpeech(rawPrior))
+    .replace(/<options\b[^>]*>[\s\S]*?(?:<\/options\s*>|$)/giu,'')
+    .replace(/<summary\b[^>]*>[\s\S]*?(?:<\/summary\s*>|$)/giu,'')
+    .replace(/^[ \t]*\[Opt\d+:[^\]\r\n]*\][^\r\n]*/gmu,'')
+    .replace(/<[^>]+>/gu,' ')
+    .replace(/\s+/gu,' ')
+    .trim();
+  const sceneContext=(summaryText||cleanedPrior.slice(-500)).slice(0,500);
+  return {intent,context,characterContext:'',sceneContext,source};
+}
+
+const QUOTED_SPEECH_RE=/“[^”]{0,600}”|「[^」]{0,600}」|『[^』]{0,600}』|"[^"]{0,600}"/gu;
+const BOOK_TITLE_RE=/《([^《》\r\n]{2,32})》/gu;
+
+export function extractSceneSignals(sceneContext='',dictionary={},dossierPeople=[],focusQuery=''){
+  const text=String(sceneContext??'').trim();
+  const entries=(dictionary.entries??[]).filter(e=>!e.disabled);
+  const people=entries.filter(e=>e.kind==='人物');
+  const owners=new Map();
+  for(const p of people)for(const n of [p.name,...(p.aliases??[])]){
+    const k=foldName(n);if((p.ambiguous??[]).some(a=>foldName(a)===k))continue;
+    const set=owners.get(k)??new Set();set.add(p.name);owners.set(k,set);
+  }
+  const canonical=n=>{const set=owners.get(foldName(n));return set?.size===1?[...set][0]:String(n??'').trim();};
+  const presentSet=new Map();
+  for(const name of dossierPeople??[]){const c=canonical(name);if(c)presentSet.set(foldName(c),c);}
+  const discussedSet=new Map();
+  const topicSet=new Map();
+  if(text){
+    const nonPeople=entries.filter(e=>e.kind!=='人物');
+    // Detect on-stage actors strictly outside quoted speech so "严十郎说：'别提纱季'"
+    // identifies 严十郎 as present and keeps 纱季 out of presentPeople.
+    // Exclude reporting/memory/past/absent narrative contexts ("想起当年石学晋",
+    // "提到纱季的下落") while accepting any live action/dialogue subject ("严十郎握住木剑").
+    const outsideQuotes=text.replace(QUOTED_SPEECH_RE,' ');
+    const offstageBefore=/(?:提起|提到|想起|回忆|说起|谈及|提及|听闻|听说|别提|别像|别学|不像|关于|当年|昔日|从前|记得|托人|派人|传信给|留给|寄给|模仿|如同|宛如|堪比|正如)$/u;
+    const offstageAfter=/^(?:(?:当年|昔日|从前|曾经|曾|已故|不在|没来|还没来|去了|前往|住在|留下的)|的(?:信|书|遗物|旧事|传闻|消息|下落|去向|名字|名号))/u;
+    for(const p of people){
+      const spellings=[p.name,...(p.aliases??[])].filter(n=>n&&!(p.ambiguous??[]).includes(n));
+      let active=false;
+      for(const spelling of spellings){
+        let at=outsideQuotes.indexOf(spelling);
+        while(at>=0){
+          const before=outsideQuotes.slice(Math.max(0,at-12),at).trimEnd();
+          const after=outsideQuotes.slice(at+spelling.length,at+spelling.length+12).trimStart();
+          if(!offstageBefore.test(before)&&!offstageAfter.test(after)){
+            active=true;break;
+          }
+          at=outsideQuotes.indexOf(spelling,at+spelling.length);
+        }
+        if(active)break;
+      }
+      if(active)presentSet.set(foldName(p.name),p.name);
+    }
+    // Scope discussedPeople & sceneTopics to avoid R3 echo-chamber leaks when
+    // the player pivots to a fresh topic not mentioned in sceneContext.
+    const focusText=String(focusQuery??'').trim();
+    const focusTitles=[...focusText.matchAll(BOOK_TITLE_RE)].map(m=>m[1].trim()).filter(Boolean);
+    const focusNonPeople=focusText?dictionaryQuery(focusText,{...dictionary,entries:nonPeople},{expandTopics:false,entityLimit:8}).entities:[];
+    const focusConcreteTopics=[...new Set([...focusTitles,...focusNonPeople].map(t=>t.toLocaleLowerCase()).filter(t=>t.length>=2))];
+    const textLower=text.toLocaleLowerCase();
+    const overlapsScene=focusConcreteTopics.some(t=>textLower.includes(t));
+    const hasOwnUnrelatedTopic=focusConcreteTopics.length>0&&!overlapsScene;
+    // Strip negative-comparison clauses ("别像纱季在清池...", "别学刘里在北邙山...")
+    // so rhetorical warnings in prior AI dialogue do not drag old scenes in.
+    const positiveClauses=text.split(/[。！？；\n]+/u).map(s=>s.trim()).filter(Boolean).map(clause=>
+      clause.replace(/(?:可?别像|不要像|不像|可?别学|不要学|别提|不用提)[^，。！？；”」』"]{0,32}/gu,' ')
+    ).filter(Boolean);
+    let scopedText='';
+    if(!hasOwnUnrelatedTopic){
+      if(overlapsScene){
+        scopedText=positiveClauses.filter(c=>focusConcreteTopics.some(t=>c.toLocaleLowerCase().includes(t))).join('\n');
+      }else if(!focusText||/这个|那个|这些|那些|刚才|刚刚|继续|接着|他|她|它|当年|那次|那件|此事|那事/u.test(focusText)){
+        scopedText=positiveClauses.slice(-2).join('\n');
+      }
+    }
+    if(scopedText){
+      for(const m of scopedText.matchAll(BOOK_TITLE_RE)){const title=m[1].trim();if(title)topicSet.set(foldName(title),title);}
+      const matchedNonPeople=dictionaryQuery(scopedText,{...dictionary,entries:nonPeople},{expandTopics:false,entityLimit:8});
+      for(const name of matchedNonPeople.entities)topicSet.set(foldName(name),name);
+      const allMentionedPeople=dictionaryQuery(scopedText,{...dictionary,entries:people},{expandTopics:false,entityLimit:10}).entities;
+      for(const name of allMentionedPeople){
+        const k=foldName(name);
+        if(!presentSet.has(k))discussedSet.set(k,name);
+      }
+    }
+  }
+  const presentPeople=[...presentSet.values()];
+  const discussedPeople=[...discussedSet.values()];
+  const sceneTopics=[...topicSet.values()];
+  const sceneQueryHint=[...presentPeople,...discussedPeople,...sceneTopics].join(' ').slice(0,240);
+  return {presentPeople,discussedPeople,sceneTopics,sceneQueryHint};
+}
+
+export function classifyPersonIntent(personName,aliases=[],focusQuery='',presentPeopleSet=new Set()){
+  const canonKey=foldName(personName);
+  if(presentPeopleSet.has(canonKey))return 'present';
+  const text=String(focusQuery??'').trim();
+  if(!text)return 'casual';
+  const spellings=[...new Set([personName,...(aliases??[])].filter(n=>typeof n==='string'&&n.trim()))].sort((a,b)=>b.length-a.length);
+  const folded=foldName(text);
+  const explicitAsk=/(?:知道|知情|知不知道|是否知道|知道吗|隐瞒|瞒着|听说|明白|了解|在哪|住哪|住址|怎么|怎样|如何|是谁|性格|态度|关系|发生|说过|为什么|为何|干嘛|什么事|怎么样|近况|背景|身份|能力|习惯|爱好|吗|呢|\?|？)/u;
+  const asidePrefix=/(?:别让|不要让|别告诉|不要告诉|别跟|别向|别提|不用提|别管|不像|别像|除了|顺便|顺口|顺带|提一句|至于|哪怕|就算)$/u;
+  const explicitKnowledgeOverride=/(?:知不知道|是否知道|知道吗|早就知道|是不是知道|知不知情|知情吗)/u;
+  let foundAny=false;
+  for(const spelling of spellings){
+    const needle=foldName(spelling);
+    let at=folded.indexOf(needle);
+    while(at>=0){
+      foundAny=true;
+      const before=text.slice(Math.max(0,at-12),at);
+      const after=text.slice(at+needle.length,at+needle.length+16);
+      const isAside=asidePrefix.test(before.trimEnd())&&!explicitKnowledgeOverride.test(after);
+      if(!isAside){
+        if(explicitAsk.test(after)||/(?:关于|问|查|回忆|想起|查查|了解|知道|知情).{0,6}$/u.test(before.trimEnd()))return 'queried';
+      }
+      at=folded.indexOf(needle,at+needle.length);
+    }
+  }
+  // Short query centered directly on this person (e.g. "霜月纱季" or "纱季的事")
+  if(foundAny){
+    let rest=folded;
+    for(const spelling of spellings)rest=rest.split(foldName(spelling)).join(' ');
+    const residual=tokenizeChinese(rest).filter(t=>[...t].length>=2&&!/^(?:的事|事情|情况|资料|档案|信息|一下|看看|说说|谈谈|聊聊|今天|现在|之前|以前|这个|那个|这里|那里)$/u.test(t));
+    if(!residual.length&&text.length<=24)return 'queried';
+  }
+  return 'casual';
 }
 
 // Only real retained chat turns can anchor the scene clock. Request presets,
@@ -119,7 +251,7 @@ export function recallRelationshipScope(records,dictionary,query){
   };
 }
 
-export function recallActorFilter(records,dictionary,query){
+export function recallActorFilter(records,dictionary,query,{scenePeople=[],sceneTopics=[],discussedPeople=[]}={}){
   const relationships=recallRelationshipScope(records,dictionary,query);
   const people=(dictionary.entries??[]).filter(e=>!e.disabled&&e.kind==='人物');
   for(const name of new Set(records.filter(r=>r.category==='events').flatMap(r=>r.participants??[])))
@@ -131,22 +263,52 @@ export function recallActorFilter(records,dictionary,query){
   const events=records.filter(r=>r.category==='events'),counts=new Map();
   for(const e of events)for(const n of new Set((e.participants??[]).map(canonical)))counts.set(n,(counts.get(n)??0)+1);
   const specific=[...mentioned].filter(n=>events.length<8||(counts.get(n)??0)<events.length*.6);
-  const focus=new Set(specific.length?specific:mentioned);
+  const focus=new Set([...(specific.length?specific:mentioned),...(scenePeople??[]).map(canonical).filter(Boolean)]);
+  const discussed=new Set((discussedPeople??[]).map(canonical).filter(Boolean));
   const text=String(query??'');
   let topic=text;
   for(const name of people.flatMap(p=>[p.name,...(p.aliases??[])]).sort((a,b)=>b.length-a.length))topic=topic.split(name).join(' ');
-  const terms=[...new Set(tokenizeChinese(topic).filter(t=>t.length>=2))];
-  const rare=terms.filter(t=>events.filter(e=>String(e.title??'').includes(t)).length===1);
+  const combinedTopic=[topic,...(sceneTopics??[])].join(' ');
+  const genericTopic=/^(?:什么|怎么|为什么|怎样|如何|哪个|这个|那个|是否|现在|之前|以前|当时|后来|继续|然后|一下|告诉|关于|他们|她们|我们|你们|究竟|到底|还是|发生|事情|有关|记得|知道|想起|提到|刚才|顺带|顺便|不要|不能|可以|应该)$/u;
+  const nonPersonEntries=(dictionary.entries??[]).filter(e=>!e.disabled&&e.kind!=='人物');
+  const explicitNonPerson=new Set([
+    ...dictionaryQuery(combinedTopic,{...dictionary,entries:nonPersonEntries},{expandTopics:false,entityLimit:12}).entities.map(n=>n.toLocaleLowerCase()),
+    ...[...text.matchAll(BOOK_TITLE_RE)].map(m=>m[1].trim().toLocaleLowerCase()),
+    ...(sceneTopics??[]).map(t=>String(t).trim().toLocaleLowerCase()).filter(t=>t.length>=2),
+  ]);
+  const eventTexts=events.map(e=>[e.title,e.description,e.recallSummary,...(e.entities??[]).map(ent=>typeof ent==='string'?ent:ent?.name)].filter(Boolean).join('\n').toLocaleLowerCase());
+  const dfCache=new Map();
+  const termDf=term=>{
+    if(!dfCache.has(term))dfCache.set(term,eventTexts.filter(t=>t.includes(term)).length);
+    return dfCache.get(term);
+  };
+  const terms=[...new Set(tokenizeChinese(combinedTopic).filter(t=>t.length>=2&&!genericTopic.test(t)))];
+  const rareTitle=terms.filter(t=>events.filter(e=>String(e.title??'').toLocaleLowerCase().includes(t)).length===1);
+  const longDfLimit=Math.max(2,Math.floor(events.length*0.12));
+  const shortDfLimit=Math.max(1,Math.floor(events.length*0.06));
+  const rareLong=terms.filter(t=>[...t].length>=3&&termDf(t)>0&&termDf(t)<=longDfLimit);
+  const rareShort=terms.filter(t=>[...t].length===2&&termDf(t)>0&&termDf(t)<=shortDfLimit);
   const evaluate=record=>{
     if(record.category==='relationshipChanges')return relationships.matches(record);
     if(!focus.size||!['events','summaryView'].includes(record.category))return true;
     const actors=(record.participants??[]).map(canonical).filter(Boolean);
     if(!actors.length||actors.some(n=>focus.has(n)))return true;
+    if(discussed.size&&actors.some(n=>discussed.has(n)))return true;
+    const bodyText=[record.title,record.description,record.recallSummary,...(record.entities??[]).map(e=>typeof e==='string'?e:e?.name)].filter(Boolean).join('\n').toLocaleLowerCase();
+    // Strong topical evidence (explicit non-person entities like 《两仪参同契》,
+    // discussed scene anchors like 石学晋, or rare multi-char terms) in the
+    // record body must never be vetoed merely because another person was named.
+    if(discussed.size&&[...discussed].some(name=>name.length>=2&&bodyText.includes(name)))return true;
+    if(explicitNonPerson.size&&[...explicitNonPerson].some(term=>bodyText.includes(term)))return true;
+    if(rareLong.some(term=>bodyText.includes(term)))return true;
+    const shortHits=rareShort.filter(term=>bodyText.includes(term));
+    const distinctShort=shortHits.filter(t=>!shortHits.some(other=>other.length>t.length&&other.includes(t)));
+    if(distinctShort.length>=2&&distinctShort.some((a,i)=>distinctShort.slice(i+1).some(b=>![...a].some(ch=>b.includes(ch)))))return true;
     // An explicitly requested scene can legitimately involve other actors.
     if(String(record.title??'').length>=4&&text.includes(record.title))return true;
     const place=typeof record.location==='string'?record.location:'';
     if(place.length>=2&&text.includes(place)&&/谈|提|回忆|想起|那件|旧事/u.test(topic))return true;
-    const hits=rare.filter(t=>String(record.title??'').includes(t));
+    const hits=rareTitle.filter(t=>String(record.title??'').toLocaleLowerCase().includes(t));
     const distinct=hits.filter(t=>!hits.some(other=>other.length>t.length&&other.includes(t)));
     return distinct.length>=2&&distinct.reduce((n,t)=>n+t.length,0)>=4;
   };
@@ -176,13 +338,49 @@ export function recallGuardSignature(record) {
     viewpoints: record.viewpoints??[], keyDialogues: record.keyDialogues??[], customModuleId: record.customModuleId??null,fieldId:record.fieldId??null,scope:record.scope??null });
 }
 
-export function coveredRecallRecord(record, body, chosen) {
+const charBigrams = value => {
+  const s = normalized(value).replace(/[^\p{L}\p{N}]/gu, '');
+  const set = new Set();
+  const chars = [...s];
+  for (let i = 0; i < chars.length - 1; i++) set.add(chars[i] + chars[i + 1]);
+  return set;
+};
+
+export function bigramCoverage(candidateText, referenceText) {
+  const a = charBigrams(candidateText), b = charBigrams(referenceText);
+  if (!a.size || !b.size) return 0;
+  let shared = 0;
+  for (const g of a) if (b.has(g)) shared++;
+  return shared / a.size;
+}
+
+const sameFrozenSource = (a, b) => a?.sourceId && a.sourceId === b?.sourceId &&
+  ['fragmentId', 'version', 'swipeId', 'hash', 'contentHash'].every(k => (a[k] ?? null) === (b[k] ?? null));
+
+const coversSourceRefs = (candidate, previous) => {
+  const left = candidate.sourceRefs ?? [], right = previous.sourceRefs ?? [];
+  return left.length > 0 && right.length > 0 && left.every(ref => right.some(other => sameFrozenSource(ref, other)));
+};
+
+export function coveredRecallRecord(record, body, chosen, { hasNovelEvidence = false } = {}) {
   for (const previous of chosen) {
     // Facts with a shared event/source can still have different validity or
     // distinct DIY field IDs. They must pass the stronger fact comparison.
     if(record.category==='entityFactChanges'||previous.record.category==='entityFactChanges'){
       if(!sameFactForRecall(record,previous.record))continue;
-    }else if (!sameRecallEvent(record, previous.record)) continue;
+    }else {
+      const linkedFloorToEvent = record.category === 'summaryView' && previous.record.category === 'events' &&
+        (refs(record).includes(previous.record.id) || coversSourceRefs(record, previous.record));
+      const linkedEventToFloor = record.category === 'events' && previous.record.category === 'summaryView' &&
+        (refs(previous.record).includes(record.id) || coversSourceRefs(previous.record, record));
+      // A floor summary whose parent event is ALREADY emitted and carries no
+      // uncovered query evidence / sourceExcerpt is redundant repetition.
+      if (linkedFloorToEvent && !hasNovelEvidence) return previous.record.id;
+      if (linkedEventToFloor && !hasNovelEvidence && bigramCoverage(body, previous.body) >= 0.68) return previous.record.id;
+      const sameEvent = sameRecallEvent(record, previous.record);
+      const sameSource = record.category === previous.record.category && coversSourceRefs(record, previous.record) && coversSourceRefs(previous.record, record);
+      if (!sameEvent && !sameSource) continue;
+    }
     // For a floor, only compare when its projected event metadata is exactly
     // the same; a later disclosure must never replace an earlier perspective.
     let comparable = record;
@@ -195,9 +393,16 @@ export function coveredRecallRecord(record, body, chosen) {
         state: record.state??previous.record.state, epistemicStatus: record.epistemicStatus??previous.record.epistemicStatus,
         viewpoints:record.viewpoints??previous.record.viewpoints,keyDialogues:record.keyDialogues??previous.record.keyDialogues };
     }
-    if (recallGuardSignature(comparable) !== recallGuardSignature(previous.record)) continue;
     const text = normalized(previous.body), parts = sentences(body).map(normalized).filter(Boolean);
-    if (parts.length && parts.every(part => text.includes(part))) return previous.record.id;
+    const exactMatch = parts.length && parts.every(part => text.includes(part));
+    if (recallGuardSignature(comparable) === recallGuardSignature(previous.record)) {
+      if (exactMatch || (!hasNovelEvidence && bigramCoverage(body, previous.body) >= 0.68)) return previous.record.id;
+    } else if (!hasNovelEvidence && record.category === previous.record.category &&
+      (record.state ?? null) === (previous.record.state ?? null) &&
+      (record.epistemicStatus ?? null) === (previous.record.epistemicStatus ?? null) &&
+      bigramCoverage(body, previous.body) >= 0.78) {
+      return previous.record.id;
+    }
   }
   return null;
 }
@@ -267,7 +472,7 @@ function* questionPartCoverage(candidates,query,index,{filter,dictionary,limit=8
 // matters to a concrete question. This only rejects topic-unrelated local matches
 // when another candidate supplies actual topic evidence. Broad continuation,
 // semantic hits, reranked rows and explicit event dependencies are untouched.
-export function nameOnlyRecallCandidates(candidates,query,dictionary,rerankedIds=[],allRecords=[],currentQuery=query){
+export function nameOnlyRecallCandidates(candidates,query,dictionary,rerankedIds=[],allRecords=[],currentQuery=query,{rerankScores=null,topVectorScore=0,sceneTopics=[]}={}){
   const original=String(query??'').toLocaleLowerCase();
   const names=[...new Set((dictionary.entries??[]).filter(e=>!e.disabled&&e.kind==='人物')
     .flatMap(e=>[e.name,...(e.aliases??[])].filter(n=>!(e.ambiguous??[]).includes(n))))]
@@ -284,7 +489,8 @@ export function nameOnlyRecallCandidates(candidates,query,dictionary,rerankedIds
   const places=matched.terms.filter(term=>(dictionary.entries??[]).some(e=>e.name===term.name&&e.kind==='地点')).flatMap(term=>term.matched);
   let withoutPlaces=rest;for(const place of places)withoutPlaces=withoutPlaces.split(place.toLocaleLowerCase()).join(' ');
   const hasOtherTopic=tokenizeChinese(withoutPlaces).some(t=>t.length>1&&!generic.test(t));
-  const topicalQuery=[hasOtherTopic?withoutPlaces:rest,...exactEntities.filter(name=>(dictionary.entries??[]).some(e=>e.name===name&&e.kind!=='人物'&&(!hasOtherTopic||e.kind!=='地点')))].join(' ');
+  const extraTopics=(sceneTopics??[]).map(t=>String(t??'').trim().toLocaleLowerCase()).filter(t=>t.length>=2);
+  const topicalQuery=[hasOtherTopic?withoutPlaces:rest,...exactEntities.filter(name=>(dictionary.entries??[]).some(e=>e.name===name&&e.kind!=='人物'&&(!hasOtherTopic||e.kind!=='地点'))),...extraTopics].join(' ');
   const topics=[...new Set(tokenizeChinese(topicalQuery).filter(t=>t.length>1&&!generic.test(t)))];
   if(!topics.length)return new Set();
   // A generic three-character phrase elsewhere in the request must not erase
@@ -327,7 +533,14 @@ export function nameOnlyRecallCandidates(candidates,query,dictionary,rerankedIds
   const topical=candidates.filter(hasTopic);if(!topical.length)return new Set();
   const linked=new Set(topical.flatMap(c=>c.record.category==='events'?[c.id]:refs(c.record)));
   const ranked=new Set(rerankedIds.map(String));
-  return new Set(candidates.filter(c=>!hasTopic(c)&&!ranked.has(String(c.id))&&
-    !(c.channels??[]).includes('vector_optional')&&!refs(c.record).some(id=>linked.has(id)))
+  const hasRerankMap=rerankScores instanceof Map&&rerankScores.size>0;
+  const topNorm=hasRerankMap?Math.max(0,...rerankScores.values()):0;
+  const strongRerank=c=>hasRerankMap
+    ?(rerankScores.get(String(c.id))??0)>=Math.max(0.45,topNorm*0.65)
+    :ranked.has(String(c.id));
+  const strongVector=c=>(c.channels??[]).includes('vector_optional')&&Number.isFinite(c.vectorScore)&&
+    c.vectorScore>=Math.max(0.48,(topVectorScore||0)-0.08);
+  return new Set(candidates.filter(c=>!hasTopic(c)&&!strongRerank(c)&&
+    !strongVector(c)&&!refs(c.record).some(id=>linked.has(id)))
     .map(c=>c.id));
 }

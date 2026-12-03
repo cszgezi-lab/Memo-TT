@@ -68,10 +68,10 @@ const DEFINITIONS = [
 
   { key: 'bm25K1', label: 'BM25 k1', defaultValue: 1.2, type: 'number', min: 0.01, max: 10, consumers: ['ProductShellController.previewRecall', 'LocalBM25Index'] },
   { key: 'bm25B', label: 'BM25 b', defaultValue: 0.75, type: 'number', min: 0, max: 1, consumers: ['ProductShellController.previewRecall', 'LocalBM25Index'] },
-  { key: 'retrievalLimit', label: '历史记忆召回数量（不含全量人物档案）', defaultValue: 40, type: 'integer', min: 1, max: 100, consumers: ['ProductShellController.previewRecall', 'retrieveAndPack'] },
+  { key: 'retrievalLimit', label: '历史记忆召回数量（不含人物当前记录）', defaultValue: 16, type: 'integer', min: 1, max: 100, consumers: ['ProductShellController.previewRecall', 'retrieveAndPack'] },
   { key: 'retrievalCandidateLimit', label: '检索候选数量', defaultValue: 24, type: 'integer', min: 1, max: 200, consumers: ['ProductApplication.recall', 'retrieveMemories'] },
   { key: 'retrievalTimeoutMs', label: '在线总超时保护（毫秒，0 沿用各接口时限）', defaultValue: 0, type: 'integer', min: 0, max: 60000, consumers: ['ProductApplication.recall', 'retrieveMemories'] },
-  { key: 'retrievalBudgetUnits', label: '历史记忆长度上限（不含全量人物档案）', defaultValue: 10000, type: 'integer', min: 0, max: 50000, consumers: ['ProductShellController.previewRecall', 'retrieveAndPack'] },
+  { key: 'retrievalBudgetUnits', label: '历史记忆长度上限（不含人物当前记录）', defaultValue: 5500, type: 'integer', min: 0, max: 50000, consumers: ['ProductShellController.previewRecall', 'retrieveAndPack'] },
   { key: 'vectorEnabled', label: '向量召回', defaultValue: false, type: 'boolean', consumers: ['ProductShellController.previewRecall'] },
   { key: 'vectorAutoUpdate', label: '后台更新向量索引', defaultValue: false, type: 'boolean', consumers: ['ProductApplication.scheduleVectorUpdate'] },
   { key: 'vectorWeight', label: '向量融合权重', defaultValue: 1, type: 'number', min: 0, max: 100, consumers: ['ProductShellController.previewRecall', 'retrieveAndPack'] },
@@ -119,7 +119,7 @@ const DEFINITIONS = [
   { key: 'aliases', label: '人物称呼（每行 主名=别名,别名）', defaultValue: '', type: 'string', maxLength: 12000, consumers: ['ProductApplication.recall'] },
   { key: 'dictionaryEnabled', label: '使用自动字典', defaultValue: true, type: 'boolean', consumers: ['ProductApplication.recall'] },
   { key: 'tagRecallEnabled', label: '按相关标签补充候选', defaultValue: true, type: 'boolean', consumers: ['ProductApplication.recall'] },
-  { key: 'tagCandidateLimit', label: '每个标签的候选数', defaultValue: 4, type: 'integer', min: 1, max: 20, consumers: ['ProductApplication.recall'] },
+  { key: 'tagCandidateLimit', label: '每个标签的候选数', defaultValue: 3, type: 'integer', min: 1, max: 20, consumers: ['ProductApplication.recall'] },
   { key: 'externalStatePaths', label: '只读外部状态路径（每行一项）', defaultValue: '', type: 'string', maxLength: 4000, consumers: ['ProductApplication.externalState'] },
   { key: 'excludedTags', label: '总结忽略的标签（逗号分隔）', defaultValue: 'think,thinking', type: 'string', maxLength: 1000, consumers: ['ProductApplication.summarize'] },
   { key: 'embeddingEndpointMode', label: '向量地址模式', defaultValue: 'base', type: 'enum', values: ['base', 'exact'], consumers: ['ProductApplication.vector'] },
@@ -127,7 +127,7 @@ const DEFINITIONS = [
   { key: 'vectorTimeoutMs', label: '在线向量等待上限（毫秒）', defaultValue: 4000, type: 'integer', min: 100, max: 60000, consumers: ['ProductApplication.vector'] },
   { key: 'rerankEndpointMode', label: '重排地址模式', defaultValue: 'base', type: 'enum', values: ['base', 'exact'], consumers: ['ProductApplication.rerank'] },
   { key: 'rerankAuthMode', label: '重排认证方式', defaultValue: 'bearer', type: 'enum', values: ['none', 'bearer', 'api-key'], consumers: ['ProductApplication.rerank'] },
-  { key: 'rerankMaxCandidates', label: '重排候选上限', defaultValue: 20, type: 'integer', min: 1, max: 100, consumers: ['ProductApplication.rerank'] },
+  { key: 'rerankMaxCandidates', label: '重排候选上限', defaultValue: 24, type: 'integer', min: 1, max: 100, consumers: ['ProductApplication.rerank'] },
   // This key is deliberately not part of persisted settings.  It documents
   // the shared field and keeps the session-only boundary visible to callers.
   { key: 'providerApiKey', label: '会话密钥', defaultValue: '', type: 'session-secret', consumers: ['ProductShellController.transport'], persisted: false },
