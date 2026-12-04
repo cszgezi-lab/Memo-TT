@@ -6,20 +6,21 @@ import {memoStorageLock} from './memo-storage-lock.js';
 
 export const GLOBAL_SETTINGS_ADDRESS = Object.freeze({namespace:'shiyi-product-global',key:'settings-v1'});
 export const DEFAULTS_MIGRATION_ID = '0.21.87-ready-defaults';
-export const RECALL_DEFAULTS_MIGRATION_ID = '1.0.72-smart-recall';
+export const RECALL_DEFAULTS_MIGRATION_ID = '1.0.77-balanced-recall';
 export const DEFAULTS_ARCHIVE_ADDRESS = Object.freeze({namespace:'shiyi-product-global',key:'settings-before-defaults-0.21.87'});
 const LEGACY_RECALL_DEFAULTS = Object.freeze({
-  retrievalLimit: 40,
-  retrievalBudgetUnits: 10000,
-  rerankMaxCandidates: 20,
-  tagCandidateLimit: 4,
+  retrievalLimit: [40, 16],
+  retrievalCandidateLimit: [24],
+  retrievalBudgetUnits: [10000, 5500],
+  rerankMaxCandidates: [20],
+  tagCandidateLimit: [4],
 });
 function upgradeUntouchedRecallDefaults(settings) {
   const defaults = persistedProductSettings();
   const next = { ...settings };
   let changed = false;
-  for (const [key, oldDefault] of Object.entries(LEGACY_RECALL_DEFAULTS)) {
-    if (next[key] === oldDefault && defaults[key] !== oldDefault) {
+  for (const [key, oldDefaults] of Object.entries(LEGACY_RECALL_DEFAULTS)) {
+    if (oldDefaults.includes(next[key]) && defaults[key] !== next[key]) {
       next[key] = defaults[key];
       changed = true;
     }

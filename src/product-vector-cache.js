@@ -186,7 +186,7 @@ export class ProductVectorCache {
     // embeddings (e.g. text-embedding-3) intact while the relative margin prevents
     // high-baseline embeddings (e.g. bge-m3) from filling lanes with unrelated noise.
     const topScore=ranked[0]?.score??0;
-    const minScore=ranked.length?Math.max(0.22,topScore-0.18,topScore*0.72):Infinity;
+    const minScore=ranked.length?Math.max(0.20,topScore-0.22,topScore*0.68):Infinity;
     const eligible=ranked.filter(item=>item.score>=minScore);
     const result=new Map(eligible.slice(0,limit).map(item=>[item.id,item]));
     // Reuse one query embedding and one cosine pass for the global and tag

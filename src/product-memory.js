@@ -524,7 +524,7 @@ export async function buildPersonaBudgetPlan(attributePlan, settings, { focusQue
   const personasEnabled = settings.personaModularBudget !== false;
   const personaBudgetChars = Number.isFinite(settings.personaBudgetChars) && settings.personaBudgetChars > 0
     ? Math.floor(settings.personaBudgetChars)
-    : 4200;
+    : 5600;
   const requiredKeys = new Set([
     'identity','name','姓名','名字',
     'school','class','grade','学校','班级','年级',
@@ -610,7 +610,7 @@ export async function buildPersonaBudgetPlan(attributePlan, settings, { focusQue
         });
       }
     } else {
-      const cap = role === 'present' ? 6 : role === 'queried' ? 4 : 1;
+      const cap = role === 'present' ? 8 : role === 'queried' ? 5 : 1;
       const scored = awarenesses.map(row => ({
         row,
         eval: scoreAwarenessRelevance(row, { topicTokens: cleanTopics, sceneTopicTerms: cleanScene, role, explicitAwarenessAsk }),
@@ -627,15 +627,17 @@ export async function buildPersonaBudgetPlan(attributePlan, settings, { focusQue
         chosenIds.add(item.row.id);
         admittedAwarenessRows.push(item.row);
       }
-      // Anti-amnesia standing reserve for ON-STAGE (`present`) actors only:
-      // retain up to 2 recent or high-importance/guard awareness rows even if
-      // the player's current sentence didn't repeat the exact keyword (e.g.
-      // remembering the player's hidden injury or an active epistemic boundary).
-      if (role === 'present' && chosenIds.size < cap) {
-        const standingMax = Math.min(cap - chosenIds.size, 2);
+      // Anti-amnesia standing reserve for ON-STAGE (`present`) and EXPLICITLY
+      // QUERIED (`queried`) actors: retain recent, high-importance, or guard
+      // awareness rows even when the player's current sentence didn't repeat
+      // the exact keyword; casual off-stage asides still receive 0 reserve.
+      if ((role === 'present' || role === 'queried') && chosenIds.size < cap) {
+        const standingMax = Math.min(cap - chosenIds.size, role === 'present' ? 4 : 2);
         let addedStanding = 0;
         const standingCandidates = scored
-          .filter(item => !chosenIds.has(item.row.id) && (item.eval.isGuard || item.eval.importance >= 4 || item.eval.latestFloor >= 0))
+          .filter(item => !chosenIds.has(item.row.id) && (role === 'present'
+            ? (item.eval.isGuard || item.eval.importance >= 4 || item.eval.latestFloor >= 0)
+            : (item.eval.isGuard || item.eval.importance >= 6)))
           .sort((a, b) => (b.eval.isGuard ? 1 : 0) - (a.eval.isGuard ? 1 : 0) || b.eval.latestFloor - a.eval.latestFloor || b.eval.importance - a.eval.importance);
         for (const item of standingCandidates) {
           if (addedStanding >= standingMax) break;
@@ -885,6 +887,9 @@ export async function buildPersonaBudgetPlan(attributePlan, settings, { focusQue
     characterParts: [],
     decisions: deferred.map(({ field, reason }) => ({
       id: field.records[0]?.id,
+      record: field.records[0],
+      status: 'budget',
+      detail: reason,
       key: field.key,
       subject: field.subject,
       module: field.module,
@@ -1038,6 +1043,10 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
     const role=classifyPersonIntent(canon,entry?.aliases??[],focusQuery,presentPeopleSet);
     personRoles.set(foldName(group.subject),role);
     personRoles.set(foldName(canon),role);
+    if(role==='present'){
+      presentPeopleSet.add(foldName(group.subject));
+      presentPeopleSet.add(foldName(canon));
+    }
   }
   const casualPeopleKeys=new Set([...personRoles.entries()].filter(([,role])=>role==='casual').map(([key])=>key));
   // A dynamic dossier replaces covered attitude prose, including explicitly
@@ -1100,9 +1109,9 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
   const directTerms=tokenizeChinese(topicQuery);
   const awarenessAllowedInOrdinary=c=>{
     if(c.category!=='awarenessChanges')return true;
-    if(deferredAwarenessIds.has(c.id))return false;
     const subjectKey=foldName(canonical(awarenessSubjectLabel(c)||''));
     const role=personRoles.get(subjectKey)??'casual';
+    if(role==='casual'&&deferredAwarenessIds.has(c.id))return false;
     return scoreAwarenessRelevance(c,{topicTokens:queryTokens,sceneTopicTerms,role,explicitAwarenessAsk}).keep;
   };
   const deferredFactAllowed=c=>!deferredCurrentIds.has(c.id)||factAsked(c)||structuredRecallMatch(c,directTerms,personNames);
@@ -1262,6 +1271,7 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
     ...sceneSignals.sceneTopics,
     ...sceneSignals.discussedPeople,
     ...sceneSignals.presentPeople,
+    ...presentPeopleSet,
   ].map(a=>foldName(String(a??'').trim())).filter(a=>a.length>=2&&!casualPeopleKeys.has(a)))];
   const recordAnchorText=r=>foldName([r.title,r.description,r.recallSummary,...(r.participants??[]),...(r.entities??[]).map(e=>typeof e==='string'?e:e?.name)].filter(Boolean).join('\n'));
   // Only low-frequency/distinctive anchors (not ubiquitous recurring locations
@@ -1278,19 +1288,20 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
     const topLocalScore = Math.max(0, ...candidates.map(c => Number(c.localScore ?? 0)));
     const docCount = Math.max(1, index.documents?.size ?? selected.length);
     const maxUnitIdf = Math.log(1 + (docCount - 0.5) / 1.5);
-    const absFloor = Math.min(2.2, maxUnitIdf * 0.85);
+    const absFloor = Math.min(1.5, maxUnitIdf * 0.65);
     const relFloor = Math.min(maxUnitIdf * 1.4, topLocalScore * 0.22);
     const localFloor = Math.max(absFloor, relFloor);
     const chitchatStop = /^(?:你好|您好|早安|早上好|午安|晚安|晚上好|下午好|哈喽|嗨|天气|不错|很好|挺好|今天|明天|昨天|谢谢|多谢|感谢|好的|好吧|行吧|可以|嗯|哦|啊|哈哈|呵呵|没事|没关系|再见|拜拜|随便|看看|怎么了|干嘛呢)$/u;
     const substantiveTerms = [...new Set([...queryTokens, ...sceneTopicTerms])].filter(t => [...t].length >= 2 && !chitchatStop.test(t) && !AWARENESS_STOP_TERMS.test(t));
     const hasRealQuerySignal = matched.entities.length > 0 || sceneSignals.presentPeople.length > 0 || sceneSignals.discussedPeople.length > 0 || sceneTopicTerms.length > 0 || substantiveTerms.length > 0;
+    const shortChitchat = String(focusQuery ?? '').trim().length <= 20;
     const keptLocal = [];
     for (const item of candidates) {
-      const strongVector = Number.isFinite(item.vectorScore) && item.vectorScore >= 0.45;
+      const strongVector = Number.isFinite(item.vectorScore) && item.vectorScore >= 0.36;
       const protectedHit = Boolean(item.queryPartCoverage || item.queryCoverageRescue || item.queryPlanCoverage || item.sourceProvenance || item.sourceFloorPromotion);
       const localScore = Number(item.localScore ?? 0);
       const hitsCoreAnchor = rareCoreAnchors.length > 0 && localScore >= absFloor && rareCoreAnchors.some(anchor => recordAnchorText(item.record).includes(anchor));
-      const dropForChitchat = !hasRealQuerySignal && !(Number.isFinite(item.vectorScore) && item.vectorScore >= 0.50);
+      const dropForChitchat = !hasRealQuerySignal && shortChitchat && !(Number.isFinite(item.vectorScore) && item.vectorScore >= 0.42);
       const dropForScore = !strongVector && !protectedHit && !hitsCoreAnchor && localScore < localFloor;
       if (dropForChitchat || dropForScore) {
         localCutoffOmitted++;
@@ -1348,8 +1359,8 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
       id: record.id,
       title: recordTitle(record),
       category: record.category,
-      reason: 'budget_deferred',
-      status,
+      reason: '人物预算暂缓',
+      status: status ?? 'budget',
       detail,
       coveredBy,
     });
@@ -1426,11 +1437,17 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
   };
   for (const item of candidates) {
     // Disputes/corrections must retain the full qualification and outcome;
-    // a short label could repeat a denied claim while omitting its denial.
-    const brief=item.record.category==='conflicts'||item.sourceProvenance||item.sourceFloorPromotion?item.record.description:typeof item.record.recallSummary==='string'&&item.record.recallSummary.trim()?item.record.recallSummary:item.record.description;
+    // concise event descriptions (<= 260 chars) or top-ranked core events
+    // (top 3, <= 420 chars) also emit their full factual body instead of
+    // shrinking to a single-sentence brief and dropping concrete story details.
+    const descLen=String(item.record.description??'').length;
+    const emitFullEvent=item.record.category==='events'&&descLen>0&&(descLen<=260||(memoryCount<3&&descLen<=420));
+    const useFullDescription=item.record.category==='conflicts'||item.sourceProvenance||item.sourceFloorPromotion||emitFullEvent;
+    const compactSummary=emitFullEvent&&typeof item.record.recallSummary==='string'&&item.record.recallSummary.trim()&&item.record.recallSummary.trim().length<descLen?item.record.recallSummary.trim():'';
+    const brief=useFullDescription?item.record.description:typeof item.record.recallSummary==='string'&&item.record.recallSummary.trim()?item.record.recallSummary:item.record.description;
     // Detail is driven by the original request, not by available space or
     // expanded alias names. Store/search the full narrative without sending it.
-    const excerpt=item.record.category==='conflicts'?'':relevantPassage(item.record.description,item.record.recallSummary,focusQuery);
+    const excerpt=useFullDescription?'':relevantPassage(item.record.description,item.record.recallSummary,focusQuery);
     const sourceExcerpt=item.queryPlanCoverage&&item.record.category==='summaryView'?originalSourceText(item.record):sourceExcerptFor(item.record);
     const body=[excerpt?`${brief}\n相关经过：${excerpt}`:brief,sourceExcerpt?sourceQuote(item.record,sourceExcerpt,{injection:true}):''].filter(Boolean).join('\n');
     const decision={id:item.id,title:recordTitle(item.record),category:item.record.category,reason:item.sourceProvenance?'同源约定的原始事件':item.sourceFloorPromotion?'多楼同源细节的完整事件':item.queryCoverageRescue?'原文补充未覆盖的检索细节':item.queryPartCoverage?'分别覆盖本轮的问题':item.structuredPriority?'直接匹配本轮问题的记录':recallSelectionReason(item),scores:{keyword:item.localScore??null,vector:item.vectorScore??null,fusion:item.fusionScore??null,final:item.score??null}};
@@ -1480,15 +1497,16 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
     let part = renderMemoryCard(item.record, ordinaryRenderSettings,{body,query:focusQuery,injection:true,olderAttribute:olderFactIds.has(item.id),emittedAwarenessKeys,emittedEventIds,collectAwareness,captureModule,sourceContextSplit:Boolean(sourceExcerpt)&&item.record.category==='summaryView',captureRelatedContext,captureMetadataRanges});
     const candidatePacket=()=>compileEventPacket([...packetEntries,{record:item.record,text:part,relatedContext,metadataRanges,module}]);
     let trial=candidatePacket();
-    let usedBody=body,usedExcerpt=Boolean(excerpt||sourceExcerpt);
-    if(estimateUnits(`${packetHeader}\n\n${trial.text}`)>budget&&(excerpt||sourceExcerpt)){
+    let usedBody=body,usedExcerpt=Boolean(excerpt||sourceExcerpt),fellBackFromFull=false;
+    if(estimateUnits(`${packetHeader}\n\n${trial.text}`)>budget&&(excerpt||sourceExcerpt||compactSummary)){
       // If only the source contains the query's detail, never substitute an
       // irrelevant brief and claim that detail was recalled.
       // Naming the queried object does not prove the brief retained its
       // conditions. Never replace a source-backed restriction with a shorter
       // potentially unconditional claim merely to fit the history budget.
       if(sourceExcerpt){omitted.push(item.id);decisions.push({...decision,status:'budget',detail:'source_evidence_omitted'});continue;}
-      relatedContext=null;metadataRanges=[];module=null;cardAwareness=[];part=renderMemoryCard(item.record,ordinaryRenderSettings,{body:brief,query:focusQuery,injection:true,olderAttribute:olderFactIds.has(item.id),emittedAwarenessKeys,emittedEventIds,collectAwareness,captureModule,captureRelatedContext,captureMetadataRanges});usedBody=brief;usedExcerpt=false;trial=candidatePacket();
+      const fallbackBody=excerpt?brief:compactSummary;
+      relatedContext=null;metadataRanges=[];module=null;cardAwareness=[];part=renderMemoryCard(item.record,ordinaryRenderSettings,{body:fallbackBody,query:focusQuery,injection:true,olderAttribute:olderFactIds.has(item.id),emittedAwarenessKeys,emittedEventIds,collectAwareness,captureModule,captureRelatedContext,captureMetadataRanges});usedBody=fallbackBody;usedExcerpt=false;fellBackFromFull=!excerpt&&Boolean(compactSummary);trial=candidatePacket();
     }
     if (memoryCount >= settings.retrievalLimit || estimateUnits(`${packetHeader}\n\n${trial.text}`) > budget) { omitted.push(item.id);decisions.push({...decision,status:memoryCount>=settings.retrievalLimit?'limit':'budget'});continue; }
     packed.push(item.record);packetEntries.push({record:item.record,text:part,relatedContext,metadataRanges,module});chosen.push({record:item.record,body:usedBody});content = `${packetHeader}\n\n${trial.text}`;
@@ -1499,7 +1517,7 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
     if(rankFloorsLocally&&item.structuredMatch)directRecords.push(item.record);
     memoryCount++;
     if(usedExcerpt)excerpts++;
-    decisions.push({...decision,status:'selected',detail:sourceExcerpt&&usedExcerpt?'source_evidence':usedExcerpt?'excerpt':'brief',detailOmitted:Boolean(excerpt||sourceExcerpt)&&!usedExcerpt});
+    decisions.push({...decision,status:'selected',detail:sourceExcerpt&&usedExcerpt?'source_evidence':usedExcerpt?'excerpt':'brief',detailOmitted:(Boolean(excerpt||sourceExcerpt)&&!usedExcerpt)||fellBackFromFull});
   }
   const memoryUnits=memoryCount?estimateUnits(content):0;
   const eventPacket=compileEventPacket(packetEntries);

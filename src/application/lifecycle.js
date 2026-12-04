@@ -324,7 +324,7 @@ async function open({enable = true, expectedRef, passive=false,rebind=false} = {
         let sourceMessages=[];
         try{sourceMessages=await appScope.core.sceneMessages(liveScene)??[];}
         catch{/* The ordinary request can still use its assembled messages. */}
-        const recallQuery=sceneRecallQuery(payload.messages,sourceMessages);
+        const recallQuery=sceneRecallQuery(payload.messages,sourceMessages,{narrativeExtraction:appScope.core.settings.narrativeExtraction});
         if(rewrite&&recallQuery.source!=='chat_source'){
           await appScope.personaWorldbook.finalize(payload,[]);
           return;

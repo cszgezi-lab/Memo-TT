@@ -107,7 +107,7 @@ async function inject(payload,{dossierPeople=[],dossierProfiles=[],personaInject
     const messages = payload.messages;
     let sceneMessages=sourceSceneMessages??[];
     if(!sourceQuery&&!sourceSceneMessages)try{sceneMessages=await appScope.core.sceneMessages?.()??[];}catch{/* Only the current user turn and manual fallback remain safe. */}
-    const recallQuery=sourceQuery??sceneRecallQuery(messages,sceneMessages);
+    const recallQuery=sourceQuery??sceneRecallQuery(messages,sceneMessages,{narrativeExtraction:(snapshot?.settings??appScope.core.settings).narrativeExtraction});
     const {intent:query,context,characterContext,sceneContext=''}=recallQuery;querySource=recallQuery.source;
     request=injectionRequestMetadata(payload,sceneMessages,recallQuery);
     const source=sceneMessages.find(message=>message.index===request.triggerFloor);

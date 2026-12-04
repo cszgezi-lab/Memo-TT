@@ -3,9 +3,11 @@ import { sameFactForRecall, explicitSubjectNames } from './product-person-profil
 import { tokenizeChinese } from './retrieval.js';
 import { dictionaryQuery } from './product-dictionary.js';
 import { foldName } from './persona-identity.js';
+import { nameMentionAt } from './name-fold.js';
 import { sceneClockFromMessages } from './temporal.js';
 import { evidenceTerms } from './source-recall-evidence.js';
 import { narrativeEvidence, withoutPrivateSpeech } from './memory-evidence.js';
+import { narrativeReading, narrativeReadingText } from './narrative-reading.js';
 
 // Wall time includes time in background or with the process suspended. It is
 // not CPU time. Older logs without this probe cannot recover that distinction.
@@ -36,7 +38,7 @@ export function auxiliaryInjectionReason(payload){
     ?'variable_update':null;
 }
 
-export function sceneRecallQuery(messages=[],sceneMessages=[]) {
+export function sceneRecallQuery(messages=[],sceneMessages=[],{narrativeExtraction=''}={}) {
   const text=m=>typeof m?.content==='string'?m.content:Array.isArray(m?.content)?m.content.filter(p=>p?.type==='text').map(p=>p.text??'').join('\n'):'';
   // The host already sends previous assistant turns to the model. Reusing that
   // prose as a retrieval query expands old scene terms and every named person's
@@ -66,24 +68,57 @@ export function sceneRecallQuery(messages=[],sceneMessages=[]) {
   const trusted=rawAt>=0&&!staleAnchor&&!(followingReply&&requestTurn&&!requestTurn.includes(raw));
   const intent=trusted?raw:requestTurn||fallback;
   const source=trusted?'chat_source':requestTurn?'request_before_rules':'request_user';
-  if(!trusted&&!requestTurn)return {intent,context:'',characterContext:'',sceneContext:'',source};
+  const extractPriorScene=prior=>{
+    const rawPrior=String(prior?.text??'');
+    if(!rawPrior.trim())return {summaryText:'',sceneContext:''};
+    const summaries=[...rawPrior.matchAll(/<summary>([\s\S]*?)<\/summary>/giu)];
+    const summaryText=String(summaries.at(-1)?.[1]??'').replace(/<[^>]*>/gu,'').trim().slice(0,500);
+    let filteredPrior=rawPrior;
+    if(narrativeExtraction){
+      try{
+        const reading=narrativeReading({id:prior?.id??'scene-prior',text:rawPrior},narrativeExtraction);
+        const projected=narrativeReadingText(reading);
+        if(projected&&projected.trim())filteredPrior=projected;
+      }catch{/* Invalid extraction config must never block recall scene detection. */}
+    }
+    const cleanedPrior=narrativeEvidence(withoutPrivateSpeech(filteredPrior))
+      .replace(/<(options|summary|status_bar|action_choices|pending_threads|mainline_status|UpdateVariable|status_current_variable)\b[^>]*>[\s\S]*?<\/\1\s*>/giu,'')
+      .replace(/<(?:options|summary|status_bar|action_choices|pending_threads|mainline_status|UpdateVariable|status_current_variable)\b[^>]*>[\s\S]*$/giu,'')
+      .replace(/^[ \t]*\[Opt\d+:[^\]\r\n]*\][^\r\n]*/gmu,'')
+      .replace(/<[^>]+>/gu,' ')
+      .replace(/\s+/gu,' ')
+      .trim();
+    const tailLimit=summaryText?Math.max(0,1400-summaryText.length-1):1400;
+    const tailProse=cleanedPrior.slice(-tailLimit);
+    const sceneContext=summaryText && tailProse
+      ? `${summaryText}\n${tailProse}`
+      : (summaryText || cleanedPrior.slice(-1400));
+    return {summaryText,sceneContext};
+  };
+  if(!trusted&&!requestTurn){
+    // Even when a preset wraps the user turn, recover sceneContext from the
+    // latest assistant reply proven present in the live assembled prompt
+    // (checking both raw and thinking-stripped heads so host think-stripping
+    // and regeneration stay safe while withdrawn/other-chat replies never leak).
+    const matchesLiveAssistant=m=>{
+      const rawHead=m.text.trim().slice(0,80);
+      const cleanHead=narrativeEvidence(m.text).trim().slice(0,80);
+      return messages.some(msg=>{
+        if(msg?.role!=='assistant')return false;
+        const body=text(msg);
+        if(rawHead.length>=12&&body.includes(rawHead))return true;
+        if(cleanHead.length>=12&&body.includes(cleanHead))return true;
+        return rawHead.length>0&&rawHead.length<12&&body.trim()===rawHead;
+      });
+    };
+    const livePrior=!staleAnchor?sceneMessages.filter(m=>m?.role==='assistant'&&typeof m.text==='string'&&m.text.trim()).findLast(matchesLiveAssistant):null;
+    const sceneContext=livePrior?extractPriorScene(livePrior).sceneContext:'';
+    return {intent,context:'',characterContext:'',sceneContext,source};
+  }
   const prior=(latest?.role==='assistant'&&!trusted?sceneMessages:sceneMessages.slice(0,-1)).filter(m=>m?.role==='assistant').at(-1);
-  const summaries=[...String(prior?.text??'').matchAll(/<summary>([\s\S]*?)<\/summary>/giu)];
   const continuation=/昨天|前天|上次|刚才|之前|那(?:个|些|两)|这(?:个|些)|继续|接着|帮忙|委托|答应|约定/u.test(intent);
-  const summaryText=String(summaries.at(-1)?.[1]??'').replace(/<[^>]*>/gu,'').trim().slice(0,500);
+  const {summaryText,sceneContext}=extractPriorScene(prior);
   const context=continuation?summaryText:'';
-  // Extract a bounded, clean narrative slice from the immediately preceding
-  // assistant turn solely to detect active on-stage actors and ongoing topics
-  // (never fed raw into full-character expansion).
-  const rawPrior=String(prior?.text??'');
-  const cleanedPrior=narrativeEvidence(withoutPrivateSpeech(rawPrior))
-    .replace(/<options\b[^>]*>[\s\S]*?(?:<\/options\s*>|$)/giu,'')
-    .replace(/<summary\b[^>]*>[\s\S]*?(?:<\/summary\s*>|$)/giu,'')
-    .replace(/^[ \t]*\[Opt\d+:[^\]\r\n]*\][^\r\n]*/gmu,'')
-    .replace(/<[^>]+>/gu,' ')
-    .replace(/\s+/gu,' ')
-    .trim();
-  const sceneContext=(summaryText||cleanedPrior.slice(-500)).slice(0,500);
   return {intent,context,characterContext:'',sceneContext,source};
 }
 
@@ -111,20 +146,25 @@ export function extractSceneSignals(sceneContext='',dictionary={},dossierPeople=
     // Exclude reporting/memory/past/absent narrative contexts ("想起当年石学晋",
     // "提到纱季的下落") while accepting any live action/dialogue subject ("严十郎握住木剑").
     const outsideQuotes=text.replace(QUOTED_SPEECH_RE,' ');
-    const offstageBefore=/(?:提起|提到|想起|回忆|说起|谈及|提及|听闻|听说|别提|别像|别学|不像|关于|当年|昔日|从前|记得|托人|派人|传信给|留给|寄给|模仿|如同|宛如|堪比|正如)$/u;
+    const offstageBefore=/(?:提起|提到|想起|回忆|说起|谈及|提及|谈起|谈到|聊起|聊到|问起|打听|担心|惦记|想念|听闻|听说|别提|别像|别学|不像|比不上|比起|不如|关于|当年|昔日|从前|记得|托人|派人|传信给|留给|寄给|模仿|如同|宛如|堪比|正如)$/u;
     const offstageAfter=/^(?:(?:当年|昔日|从前|曾经|曾|已故|不在|没来|还没来|去了|前往|住在|留下的)|的(?:信|书|遗物|旧事|传闻|消息|下落|去向|名字|名号))/u;
     for(const p of people){
-      const spellings=[p.name,...(p.aliases??[])].filter(n=>n&&!(p.ambiguous??[]).includes(n));
+      const spellings=[...new Set([p.name,...(p.aliases??[])].filter(n=>n&&!(p.ambiguous??[]).includes(n)))].sort((a,b)=>b.length-a.length);
       let active=false;
+      const coveredSpans=[];
       for(const spelling of spellings){
         let at=outsideQuotes.indexOf(spelling);
         while(at>=0){
-          const before=outsideQuotes.slice(Math.max(0,at-12),at).trimEnd();
-          const after=outsideQuotes.slice(at+spelling.length,at+spelling.length+12).trimStart();
-          if(!offstageBefore.test(before)&&!offstageAfter.test(after)){
-            active=true;break;
+          const end=at+spelling.length;
+          if(!coveredSpans.some(([s,e])=>at<e&&end>s)&&nameMentionAt(outsideQuotes,spelling,at)){
+            coveredSpans.push([at,end]);
+            const before=outsideQuotes.slice(Math.max(0,at-12),at).trimEnd();
+            const after=outsideQuotes.slice(end,end+12).trimStart();
+            if(!offstageBefore.test(before)&&!offstageAfter.test(after)){
+              active=true;break;
+            }
           }
-          at=outsideQuotes.indexOf(spelling,at+spelling.length);
+          at=outsideQuotes.indexOf(spelling,end);
         }
         if(active)break;
       }
@@ -144,12 +184,13 @@ export function extractSceneSignals(sceneContext='',dictionary={},dossierPeople=
     const positiveClauses=text.split(/[。！？；\n]+/u).map(s=>s.trim()).filter(Boolean).map(clause=>
       clause.replace(/(?:可?别像|不要像|不像|可?别学|不要学|别提|不用提)[^，。！？；”」』"]{0,32}/gu,' ')
     ).filter(Boolean);
+    const pureGreeting=/^[\s，,。！!？?~～]*(?:你好|您好|早安|早上好|午安|晚安|晚上好|下午好|哈喽|嗨|谢谢|多谢|感谢|再见|拜拜|嗯|哦|哈哈|呵呵|今天天气(?:不错|挺好|很好))[\s，,。！!？?~～]*$/u;
     let scopedText='';
     if(!hasOwnUnrelatedTopic){
       if(overlapsScene){
         scopedText=positiveClauses.filter(c=>focusConcreteTopics.some(t=>c.toLocaleLowerCase().includes(t))).join('\n');
-      }else if(!focusText||/这个|那个|这些|那些|刚才|刚刚|继续|接着|他|她|它|当年|那次|那件|此事|那事/u.test(focusText)){
-        scopedText=positiveClauses.slice(-2).join('\n');
+      }else if(!focusText||!pureGreeting.test(focusText)){
+        scopedText=positiveClauses.slice(-5).join('\n');
       }
     }
     if(scopedText){
@@ -177,31 +218,46 @@ export function classifyPersonIntent(personName,aliases=[],focusQuery='',present
   if(!text)return 'casual';
   const spellings=[...new Set([personName,...(aliases??[])].filter(n=>typeof n==='string'&&n.trim()))].sort((a,b)=>b.length-a.length);
   const folded=foldName(text);
-  const explicitAsk=/(?:知道|知情|知不知道|是否知道|知道吗|隐瞒|瞒着|听说|明白|了解|在哪|住哪|住址|怎么|怎样|如何|是谁|性格|态度|关系|发生|说过|为什么|为何|干嘛|什么事|怎么样|近况|背景|身份|能力|习惯|爱好|吗|呢|\?|？)/u;
-  const asidePrefix=/(?:别让|不要让|别告诉|不要告诉|别跟|别向|别提|不用提|别管|不像|别像|除了|顺便|顺口|顺带|提一句|至于|哪怕|就算)$/u;
+  const asidePrefix=/(?:别让|不要让|别告诉|不要告诉|别跟|不要跟|别和|不要和|别对|不要对|别向|不要向|别提|不用提|别管|不用管|别理|不要理|不像|别像|比不上|比起|不如|宛如|如同|除了|顺便(?:提(?:一句|了句)?)?|顺口(?:提(?:一句|了句)?)?|顺带(?:提(?:一句|了句)?)?|提(?:一句|了句)|至于|哪怕|就算)$/u;
   const explicitKnowledgeOverride=/(?:知不知道|是否知道|知道吗|早就知道|是不是知道|知不知情|知情吗)/u;
-  let foundAny=false;
+  const physicalBefore=/(?:看向|望着|看着|盯着|望向|面对|拍了?拍|扶住?|抱住?|搂住?|牵起?|拉住?|握住?|吻|凑近|走近|走到|来到|坐到|坐在|站在|靠近|转身看|抬头看|低头看|递给|交给|塞给|推给|陪着?|拉着?)$/u;
+  const prepBefore=/(?:对|向|朝|冲|跟|和|与)$/u;
+  const livePrepAfter=/^(?:说道|说|低声|轻声|小声|大声|问|答|回答|解释|开口|耳语|点头|摇头|招手|示意|挥手|微笑|笑了笑|笑|道谢|道歉|道别|一起|并肩|对视|举杯|碰杯|商量)/u;
+  const directVocativeAfter=/^(?:[，,：:！!]|说道|问道|笑道|低声|轻声|开口|点点头|摇摇头|微微|皱眉|愣了|转身|起身|上前|退后)/u;
+  const offstageClauseBefore=/(?:昨天|前天|昨晚|上周|上个月|去年|上次|当初|之前|以前|曾经|明天|后天|明晚|下次|以后|将来|打算|准备|计划|想去|要去|如果|要是|假如|万一|听说|听闻|记得|记着|回忆|想起|梦到|以为|分开|离开|告别|道别|没见|不见|找不到|联系不上)/u;
+  const nonLiveAfter=/^(?:说过|曾经|以前|之前|昨天|上次|当初|本来|原本|一直|一向|其实|好像|似乎|大概|应该|已经|早已|早就|有关|无关|来说|而言|相比|一样|不同|相似|影响|态度|印象|看法|感情|关系|愧疚|不满|失望|信任|怀疑|的下落|的消息|的事|住|去了|离开|不在|没来)/u;
+  let foundNonAside=false,foundDirectInteract=false;
+  const coveredSpans=[];
   for(const spelling of spellings){
     const needle=foldName(spelling);
     let at=folded.indexOf(needle);
     while(at>=0){
-      foundAny=true;
-      const before=text.slice(Math.max(0,at-12),at);
-      const after=text.slice(at+needle.length,at+needle.length+16);
-      const isAside=asidePrefix.test(before.trimEnd())&&!explicitKnowledgeOverride.test(after);
-      if(!isAside){
-        if(explicitAsk.test(after)||/(?:关于|问|查|回忆|想起|查查|了解|知道|知情).{0,6}$/u.test(before.trimEnd()))return 'queried';
+      const end=at+needle.length;
+      if(!coveredSpans.some(([s,e])=>at<e&&end>s)&&nameMentionAt(folded,needle,at)){
+        coveredSpans.push([at,end]);
+        const before=folded.slice(Math.max(0,at-12),at);
+        const beforeTrim=before.trimEnd();
+        const clauseBefore=folded.slice(Math.max(0,at-32),at).split(/[，,。！？；\n“「『"：:]/u).at(-1)?.trimEnd()??'';
+        const after=folded.slice(end,end+16);
+        const afterTrim=after.trimStart();
+        const isAside=asidePrefix.test(beforeTrim)&&!explicitKnowledgeOverride.test(after);
+        if(!isAside){
+          foundNonAside=true;
+          const clauseStart=!beforeTrim||/[。！？；\n“「『"：:]$/.test(beforeTrim);
+          const liveContext=!offstageClauseBefore.test(clauseBefore)&&!nonLiveAfter.test(afterTrim);
+          if(liveContext&&(physicalBefore.test(beforeTrim)||(prepBefore.test(beforeTrim)&&livePrepAfter.test(afterTrim))||(clauseStart&&directVocativeAfter.test(afterTrim)))){
+            foundDirectInteract=true;
+          }
+        }
       }
-      at=folded.indexOf(needle,at+needle.length);
+      at=folded.indexOf(needle,end);
     }
   }
-  // Short query centered directly on this person (e.g. "霜月纱季" or "纱季的事")
-  if(foundAny){
-    let rest=folded;
-    for(const spelling of spellings)rest=rest.split(foldName(spelling)).join(' ');
-    const residual=tokenizeChinese(rest).filter(t=>[...t].length>=2&&!/^(?:的事|事情|情况|资料|档案|信息|一下|看看|说说|谈谈|聊聊|今天|现在|之前|以前|这个|那个|这里|那里)$/u.test(t));
-    if(!residual.length&&text.length<=24)return 'queried';
-  }
+  if(foundDirectInteract)return 'present';
+  // Explicit non-aside declarative mention or direct question in the player's
+  // turn (not a passing aside like "别让X知道" or "顺便提一句X") deserves
+  // queried-tier memory rather than being truncated to casual-mention scraps.
+  if(foundNonAside)return 'queried';
   return 'casual';
 }
 
@@ -376,7 +432,8 @@ export function coveredRecallRecord(record, body, chosen, { hasNovelEvidence = f
       // A floor summary whose parent event is ALREADY emitted and carries no
       // uncovered query evidence / sourceExcerpt is redundant repetition.
       if (linkedFloorToEvent && !hasNovelEvidence) return previous.record.id;
-      if (linkedEventToFloor && !hasNovelEvidence && bigramCoverage(body, previous.body) >= 0.68) return previous.record.id;
+      const sameExactSources = coversSourceRefs(record, previous.record) && coversSourceRefs(previous.record, record);
+      if (linkedEventToFloor && !hasNovelEvidence && (bigramCoverage(body, previous.body) >= 0.68 || (sameExactSources && typeof record.recallSummary === 'string' && record.recallSummary.trim() && bigramCoverage(record.recallSummary, previous.body) >= 0.68))) return previous.record.id;
       const sameEvent = sameRecallEvent(record, previous.record);
       const sameSource = record.category === previous.record.category && coversSourceRefs(record, previous.record) && coversSourceRefs(previous.record, record);
       if (!sameEvent && !sameSource) continue;
@@ -480,6 +537,8 @@ export function nameOnlyRecallCandidates(candidates,query,dictionary,rerankedIds
   const mentioned=names.filter(n=>original.includes(n));
   let rest=original;for(const name of mentioned)rest=rest.split(name).join(' ');
   const generic=/^(的|在|是|了|吗|呢|啊|吧|我|你|他|她|它|和|与|及|什么|怎么|为什么|怎样|如何|哪个|这个|那个|是否|现在|之前|以前|当时|后来|继续|然后|一下|告诉|关于|他们|她们|究竟|到底|还是)$/;
+  const shortFiller=/^(?:\d+[月日号时分点岁年]?|事情|问题|情况|时候|时间|地方|这里|那里|今天|昨天|明天|刚才|刚刚|已经|没有|不能|不会|可以|应该|可能|觉得|以为|知道|听说|看见|看到|听见|听到|说起|说到|说过|聊起|谈起|问起|提到|想起|记得|开始|结束|回来|回去|过来|过去|出来|出去|起来|下来|之后|以后|一起|一直|一样|有点|一些|有些|一点|这么|那么|如果|要是|虽然|但是|不过|可是|因为|所以|而且|或者|准备|打算|想要|希望|来历|经过|原因|结果|了吗)$/u;
+  const fillerPhrase=/(?:事情|问题|情况|时候|时间|地方|这里|那里|今天|昨天|明天|刚才|刚刚|已经|没有|不能|不会|可以|应该|可能|觉得|以为|知道|听说|看见|看到|听见|听到|说起|说到|说过|聊起|谈起|问起|提到|想起|记得|开始|结束|回来|回去|过来|过去|出来|出去|起来|下来|之后|以后|之前|以前|当时|后来|继续|然后|一下|告诉|关于|他们|她们|究竟|到底|还是|什么|怎么|为什么|怎样|如何|哪个|这个|那个|是否|现在|一起|一直|一样|有点|一些|有些|一点|这么|那么|如果|要是|虽然|但是|不过|可是|因为|所以|而且|或者|准备|打算|想要|希望|来历|经过|原因|结果|了吗)/gu;
   // Keep exact object/place aliases useful after removing person names. The
   // BM25 query already expands these aliases; judging the original alias only
   // here would discard the correct canonical match as "name only". Related
@@ -488,7 +547,9 @@ export function nameOnlyRecallCandidates(candidates,query,dictionary,rerankedIds
   const exactEntities=matched.entities;
   const places=matched.terms.filter(term=>(dictionary.entries??[]).some(e=>e.name===term.name&&e.kind==='地点')).flatMap(term=>term.matched);
   let withoutPlaces=rest;for(const place of places)withoutPlaces=withoutPlaces.split(place.toLocaleLowerCase()).join(' ');
-  const hasOtherTopic=tokenizeChinese(withoutPlaces).some(t=>t.length>1&&!generic.test(t));
+  const nonPlaceEntities=exactEntities.filter(name=>(dictionary.entries??[]).some(e=>e.name===name&&e.kind!=='人物'&&e.kind!=='地点'));
+  const nonPlaceTokens=[...new Set(tokenizeChinese(withoutPlaces.replace(fillerPhrase,' ')).filter(t=>t.length>1&&!generic.test(t)&&!shortFiller.test(t)))];
+  const hasOtherTopic=nonPlaceEntities.length>0||nonPlaceTokens.some(t=>candidates.some(c=>[c.record.description,c.record.recallSummary,c.record.title,c.record.content,c.record.knowledge].filter(v=>typeof v==='string').join('\n').toLocaleLowerCase().includes(t)));
   const extraTopics=(sceneTopics??[]).map(t=>String(t??'').trim().toLocaleLowerCase()).filter(t=>t.length>=2);
   const topicalQuery=[hasOtherTopic?withoutPlaces:rest,...exactEntities.filter(name=>(dictionary.entries??[]).some(e=>e.name===name&&e.kind!=='人物'&&(!hasOtherTopic||e.kind!=='地点'))),...extraTopics].join(' ');
   const topics=[...new Set(tokenizeChinese(topicalQuery).filter(t=>t.length>1&&!generic.test(t)))];
@@ -522,24 +583,37 @@ export function nameOnlyRecallCandidates(candidates,query,dictionary,rerankedIds
     if(c.record.category!=='events'||(exactTitleIds.size&&!exactTitleIds.has(c.id))||!mentionedPeople.size||
       !(c.record.participants??[]).some(name=>mentionedPeople.has(String(name).toLocaleLowerCase())))return false;
     const own=ownEventText(c.record),floor=String(c.record.linkedFloorText??'').toLocaleLowerCase();
-    const ownMatches=shortTopics.filter(term=>own.includes(term)),floorMatches=shortTopics.filter(term=>floor.includes(term));
+    const meaningfulShort=shortTopics.filter(term=>!shortFiller.test(term));
+    const ownMatches=meaningfulShort.filter(term=>own.includes(term)),floorMatches=meaningfulShort.filter(term=>floor.includes(term));
     if(ownMatches.some(term=>termFrequency(term,'own')<=rareLimit)||
       floorMatches.some(term=>termFrequency(term,'floor')<=rareLimit))return true;
     const bounded=ownMatches.filter(term=>termFrequency(term,'own')<=pairTermLimit);
     return bounded.some((a,i)=>bounded.slice(i+1).some(b=>
       ![...a].some(ch=>b.includes(ch))&&ownTexts.filter(text=>text.includes(a)&&text.includes(b)).length<=rareLimit));
   };
-  const hasTopic=c=>(strengths.get(c.id)??0)>=(strongest>=3&&['events','summaryView'].includes(c.record.category)?3:2)||rareOwnEventCue(c);
+  const specificShortLimit=Math.max(1,Math.floor(eventCorpus.length*0.15));
+  const specificShortCue=c=>{
+    if(!shortTopics.length)return false;
+    const blob=[c.record.description,c.record.recallSummary,c.record.title,c.record.content,c.record.knowledge,c.record.field,c.record.to,
+      ...(c.record.keyDialogues??[]).flatMap(q=>[q.text,q.meaning])].filter(v=>typeof v==='string').join('\n').toLocaleLowerCase();
+    const hits=shortTopics.filter(term=>!shortFiller.test(term)&&blob.includes(term));
+    if(!hits.length)return false;
+    // A genuinely specific 2-char topic noun (DF <= 15% of event corpus,
+    // excluding generic verbs/dates/filler) must not be collateral-killed just
+    // because another candidate matched a 3+ char entity/place.
+    return hits.some(term=>termFrequency(term,'own')>0&&termFrequency(term,'own')<=specificShortLimit);
+  };
+  const hasTopic=c=>(strengths.get(c.id)??0)>=(strongest>=3&&['events','summaryView'].includes(c.record.category)?3:2)||rareOwnEventCue(c)||specificShortCue(c);
   const topical=candidates.filter(hasTopic);if(!topical.length)return new Set();
   const linked=new Set(topical.flatMap(c=>c.record.category==='events'?[c.id]:refs(c.record)));
   const ranked=new Set(rerankedIds.map(String));
   const hasRerankMap=rerankScores instanceof Map&&rerankScores.size>0;
   const topNorm=hasRerankMap?Math.max(0,...rerankScores.values()):0;
   const strongRerank=c=>hasRerankMap
-    ?(rerankScores.get(String(c.id))??0)>=Math.max(0.45,topNorm*0.65)
+    ?(rerankScores.get(String(c.id))??0)>=Math.max(0.32,topNorm*0.45)
     :ranked.has(String(c.id));
   const strongVector=c=>(c.channels??[]).includes('vector_optional')&&Number.isFinite(c.vectorScore)&&
-    c.vectorScore>=Math.max(0.48,(topVectorScore||0)-0.08);
+    c.vectorScore>=Math.max(0.40,(topVectorScore||0)-0.12);
   return new Set(candidates.filter(c=>!hasTopic(c)&&!strongRerank(c)&&
     !strongVector(c)&&!refs(c.record).some(id=>linked.has(id)))
     .map(c=>c.id));
