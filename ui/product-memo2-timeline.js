@@ -28,7 +28,6 @@ export function memo2TimelineHTML() {
         <button type="button" data-timeline-filter="all" class="active" aria-selected="true">全部</button>
         <button type="button" data-timeline-filter="active" aria-selected="false">进行中</button>
         <button type="button" data-timeline-filter="completed" aria-selected="false">已完结</button>
-        <button type="button" data-timeline-filter="focus" aria-selected="false">重点</button>
       </div>
     </div>
     <div class="memo-timeline-list" data-timeline-list></div>
@@ -193,7 +192,6 @@ export function eventDirectoryHTML() {
       <input type="search" data-directory-search placeholder="搜索事件、人物、知情人或楼层…" aria-label="搜索速查">
       <div class="memo-record-tabs" role="tablist" aria-label="速查筛选">
         <button type="button" data-directory-filter="all" class="active" aria-selected="true">全部</button>
-        <button type="button" data-directory-filter="focus" aria-selected="false">重点</button>
         <button type="button" data-directory-filter="pinned" aria-selected="false">置顶</button>
         <button type="button" data-directory-filter="hidden" aria-selected="false">已隐藏</button>
       </div>

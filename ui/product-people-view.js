@@ -7,6 +7,7 @@ import { sourceLabel, recordTitle, epistemicLabel } from '../src/product-narrati
 import { esc } from '../src/product-settings-ui.js';
 import {PERSONA_GENDERS,PERSONA_ROLES,personaCasting,personaCastingLabel,personaAttentionWeight,applyPersonaCasting} from '../src/persona-casting.js';
 import {markMemoryStates} from '../src/memory-current-state.js';
+import {consolidateEvolvingEvents} from '../src/memo2-schema.js';
 import {sha256,makeId} from '../src/utils.js';
 import { createPersonAvatarStore } from './product-person-avatars.js';
 
@@ -48,6 +49,7 @@ export function peopleGroups(snapshot = {}) {
     ...profiles.map(p => p.name),
     ...terms.filter(t => t?.kind === '人物').map(t => t.name),
     ...cards.filter(c => c.category !== 'entityFactChanges').flatMap(characterRecordSubjects),
+    ...cards.filter(c => c.category === 'events').flatMap(c => namesOf(c.participants)),
     ...keepsakes.diaries.flatMap(r => namesOf(r.subject)),
     ...keepsakes.dialogues.flatMap(r => [...namesOf(r.subject), ...namesOf(r.target)]),
   ].map(nameKey));
@@ -58,6 +60,8 @@ export function peopleGroups(snapshot = {}) {
    * dossier budget and the open-plan schedule lane exactly as published. */
   const commitmentNames = card => card.category === 'commitmentChanges'
     ? namesOf(card.participants ?? card.subject).filter(person) : [];
+  const eventNames = card => card.category === 'events'
+    ? namesOf(card.participants).filter(person) : [];
   const seedDictionary = { ...dictionary, entries: (dictionary.entries ?? []).filter(t => person(t.name)) };
   const base = personaIdentity({ previous: profiles, dictionary: seedDictionary, aliases: settings.aliases ?? '' });
   // Do not promote a shared nickname to a new canonical identity during seeding.
@@ -65,6 +69,7 @@ export function peopleGroups(snapshot = {}) {
   const rawNames = [...new Set([
     ...cards.flatMap(recordNames),
     ...cards.flatMap(commitmentNames),
+    ...cards.flatMap(eventNames),
     ...keepsakes.diaries.flatMap(r => namesOf(r.subject)),
     ...keepsakes.dialogues.flatMap(r => [...namesOf(r.subject), ...namesOf(r.target)]),
   ])];
@@ -96,7 +101,7 @@ export function peopleGroups(snapshot = {}) {
   };
   for (const p of profiles) attach(namesOf(p.name), 'profiles', p);
   for (const card of cards) {
-    const names = [...new Set([...recordNames(card), ...commitmentNames(card)])];
+    const names = [...new Set([...recordNames(card), ...commitmentNames(card), ...eventNames(card)])];
     attach(names, 'records', card);
     if (card.customModuleId) continue;
     if (card.category === 'entityFactChanges') attach(names, 'facts', card);
@@ -307,8 +312,8 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
   const basic = `<label>姓名<input data-people-name maxlength="120" value="${esc(group.name)}"${group.ambiguous?' disabled':''}></label><button type="button" data-people-save-name${group.ambiguous?' disabled':''}>保存姓名</button>${avatarHTML}${group.aliases.length ? `<p class="memo-help">别称：${esc(group.aliases.join('、'))}</p>` : ''}${castingHTML}`;
   const persona = `<div class="memo-persona-block" data-people-persona-block>${profile?.composition?.changeCheck ? `<p class="memo-help" data-persona-change-check>${esc(personaUnapplied ? '保留原有可用内容；未应用的历史改动可在档案来源中展开查看。正常更新会自动保存，无需逐条批准。' : '人设已自动更新并保存'+(profile.composition.changeCheck.status==='uncertain'?'；部分解释仍有不确定性。':'。'))}</p>` : ''}${fieldGroup('动态人设', group.profiles.length, profileRows, '还没有动态人设档案。', { category: 'dynamic-persona' })}${fieldGroup('人设变化', group.personaChanges?.length ?? 0, personRows(group.personaChanges ?? [], 'personaChanges'), '还没有人设变化。', { category: 'personaChanges', add: 'persona' })}${reviewRows||archived ? `<details class="memo-card"><summary>人设整理建议与历史</summary>${reviewRows}${archived ? `<details><summary>已移入历史</summary>${archived}</details>` : ''}</details>` : ''}<div class="memo-actions">${openButton(group, 'dynamic-persona', '全部档案', profileId)}</div></div>`;
   const relations = `${fieldGroup('关系', relationThreads.length, relationshipRows, '还没有关系记录。', { category: 'relationshipChanges', add: 'relationship' })}${fieldGroup('约定', currentCommitments.length, commitmentRows, '还没有约定。', { category: 'commitmentChanges', add: 'commitment' })}`;
-  const experiences = (group.records ?? []).filter(r => r.category === 'events');
-  const awareness = (group.records ?? []).filter(r => r.category === 'awarenessChanges');
+  const experiences = newestFirst(consolidateEvolvingEvents((group.records ?? []).filter(r => r.category === 'events')));
+  const awareness = newestFirst((group.records ?? []).filter(r => r.category === 'awarenessChanges'));
   const experience = `${fieldGroup('相关经历', experiences.length, personRows(experiences, 'events'), '还没有归属此人物的经历记录。', { category: 'events' })}${fieldGroup('知情记录', awareness.length, personRows(awareness, 'awarenessChanges'), '还没有知情记录。', { category: 'awarenessChanges' })}`;
   const voice = `${fieldGroup('角色心迹', group.diaries.length, diaryRows, '还没有心迹。', { category: 'diary' })}${fieldGroup('关键台词', group.dialogues.length, dialogueRows, '还没有关键台词。', { category: 'dialogue' })}<div class="memo-actions">${openButton(group, 'diary', '全部心迹', profileId)}${openButton(group, 'dialogue', '全部台词', profileId)}</div>`;
   const management = `${group.ambiguous ? '<p class="memo-help" role="status">此称呼对应多人，暂不归入任何人的档案。请从全部记录核对姓名或在召回字典中确认别称。</p>' : ''}${personaBindHTML(group, allProfiles,allPeople)}${peopleMergeHTML(allProfiles,group)}<div class="memo-actions memo-person-bar"><button type="button" class="danger" data-people-remove>删除人物记录</button></div>`;

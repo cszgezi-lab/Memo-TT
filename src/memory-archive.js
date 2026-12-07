@@ -54,12 +54,12 @@ function savedRows(rows,view){return rows.map(b=>{
 export async function collectArchiveDocuments(store,scope,check=()=>{},vectorKeys=[]){
  store=losslessStore(store);const entries=new Map(),queue=[],ops=new Set(),seen=new Set();
  const add=(namespace,key,required=false)=>{if(typeof key!=='string'||key.length>600)throw fail('档案引用无效');queue.push({namespace,key,required});};
- const op=id=>{if(typeof id!=='string'||!id||ops.has(id))return;ops.add(id);for(const p of ['operation','checkpoint','task'])add(MEMORY,keyOf(p,p==='operation'?id:scopeKey(scope)+'|'+id));};
+ const op=id=>{if(typeof id!=='string'||!id||ops.has(id))return;ops.add(id);add(MEMORY,keyOf('operation',id));};
  const scan=v=>{if(!v||typeof v!=='object')return;if(Array.isArray(v)){v.forEach(scan);return;}for(const[k,x]of Object.entries(v)){if(['operationId','savedOperationId','previousOperation'].includes(k))op(x);if(k==='attempts'&&Array.isArray(x))x.forEach(op);if(versionFields.has(k)&&typeof x==='string'&&x)add(WORK,workKey(scope,x),true);scan(x);}
   if(Number.isSafeInteger(v.startIndex)&&Number.isSafeInteger(v.endIndex))add(WORK,workKey(scope,`persona-result-${v.startIndex}-${v.endIndex}`));
   if(v.id&&Array.isArray(v.items)){for(const item of v.items)add(WORK,workKey(scope,`persona-result-${v.id}-${item.startIndex}-${item.endIndex}`));for(const p of ['persona-manual-archive-','persona-rebuild-archive-'])add(WORK,workKey(scope,p+v.id));}
  };
- add(MEMORY,memoryPointer(scope));add(MEMORY,keyOf('task-catalog',scopeKey(scope)));for(const root of roots)add(WORK,workKey(scope,root));
+ add(MEMORY,memoryPointer(scope));for(const root of roots)add(WORK,workKey(scope,root));
  for(const key of vectorKeys){if(!/^vectors-[a-f0-9]{20}$/.test(key))throw fail('向量缓存标识无效');for(const name of [key,key+'-jobs-v1',key+'-rebuild-v1',key+'-response-jobs-v1'])add(WORK,workKey(scope,name));}
  let chars=0;
  while(queue.length){
@@ -107,12 +107,88 @@ function validateArchive(input){
  return input;
 }
 
+async function pruneArchiveDocuments(docs,scope,sourceRows,view,check){
+ const byAddr=new Map(docs.map(d=>[addressKey(d),clone(d)])),liveById=new Map(sourceRows.map(s=>[s.id,s]));
+ const ptrKey=memoryPointer(scope),ptrEntry=byAddr.get(addressKey({namespace:MEMORY,key:ptrKey}));
+ const batchesKey=workKey(scope,'summary-batches'),batchesEntry=byAddr.get(addressKey({namespace:WORK,key:batchesKey}));
+ if(!ptrEntry?.value?.manifestRef){
+  return [...byAddr.values()].filter(e=>e.namespace!==MEMORY||(!e.key.startsWith('task-')&&!e.key.startsWith('checkpoint-')));
+ }
+ const manifestKey=ptrEntry.value.manifestRef,manifestEntry=byAddr.get(addressKey({namespace:MEMORY,key:manifestKey}));
+ const manifest=clone(manifestEntry?.value);
+ if(!manifest||manifest.kind!=='memory-manifest')return docs;
+ const controls=clone(manifest.controls??{}),opControls=controls.operations??{};
+ const hasBatches=Array.isArray(batchesEntry?.value);
+ const normalizedBatches=hasBatches?savedRows(batchesEntry.value,view):[];
+ const activeBatches=normalizedBatches.filter(b=>{
+  const op=savedBatchOperation(b);
+  return b.status==='saved'&&!b.archiveExcluded&&!b.replacedBy&&!b.splitInto?.length&&Number.isSafeInteger(b.startIndex)&&Number.isSafeInteger(b.endIndex)&&b.startIndex>=0&&b.endIndex<sourceRows.length&&op&&!['deleted','pending'].includes(opControls[op]);
+ });
+ const activeBatchOps=new Set(activeBatches.map(savedBatchOperation).filter(Boolean));
+ const chunkMatchesLive=chunk=>{
+  const refs=[...(chunk?.coverage?.sourceRefs??[])];
+  for(const v of Object.values(chunk??{}))if(Array.isArray(v))for(const r of v)if(Array.isArray(r?.sourceRefs))refs.push(...r.sourceRefs);
+  for(const r of refs){
+   const sid=String(r?.sourceId??'');
+   if(!sid||sid.startsWith('user-note'))continue;
+   const live=liveById.get(sid);
+   if(!live||live.hash!==r.hash||live.version!==r.version)return false;
+  }
+  return true;
+ };
+ const keptChunks=[];
+ for(const ref of manifest.chunks??[]){
+  const entry=byAddr.get(addressKey({namespace:MEMORY,key:ref.key})),chunk=entry?.value;
+  if(!chunk)continue;
+  const opId=String(chunk.operationId??''),baseOp=opId.split('/child-')[0];
+  if(['deleted','pending'].includes(opControls[opId])||['deleted','pending'].includes(opControls[baseOp]))continue;
+  if(hasBatches&&baseOp.startsWith('product-summary_')&&!activeBatchOps.has(baseOp))continue;
+  if(!chunkMatchesLive(chunk))continue;
+  keptChunks.push({ref,chunk});
+ }
+ const seenAliases=new Map(),nextChunkRefs=[],keptMemoryKeys=new Set([ptrKey,manifestKey]),keptBaseOps=new Set();
+ for(const {ref,chunk} of keptChunks){
+  await check();
+  const trimmedIdMap={};
+  for(const [from,to] of Object.entries(chunk.idMap??{})){
+   if(seenAliases.get(from)===to)continue;
+   trimmedIdMap[from]=to;seenAliases.set(from,to);
+  }
+  const nextChunk={...chunk,idMap:trimmedIdMap},nextSha=await sha256Async(nextChunk);
+  byAddr.set(addressKey({namespace:MEMORY,key:ref.key}),{namespace:MEMORY,key:ref.key,value:nextChunk});
+  nextChunkRefs.push({...ref,sha256:nextSha});
+  keptMemoryKeys.add(ref.key);
+  const opId=String(chunk.operationId??''),baseOp=opId.split('/child-')[0];
+  if(opId)keptMemoryKeys.add(keyOf('operation',opId));
+  if(baseOp){keptMemoryKeys.add(keyOf('operation',baseOp));keptBaseOps.add(baseOp);}
+ }
+ const nextOperations={};
+ for(const [opId,state] of Object.entries(opControls)){
+  const baseOp=String(opId).split('/child-')[0];
+  if(keptBaseOps.has(baseOp)&&state!=='deleted')nextOperations[opId]=state;
+ }
+ const nextManifest={...manifest,chunks:nextChunkRefs,controls:{...controls,operations:nextOperations}};
+ const nextManifestSha=await sha256Async(nextManifest);
+ byAddr.set(addressKey({namespace:MEMORY,key:manifestKey}),{namespace:MEMORY,key:manifestKey,value:nextManifest});
+ byAddr.set(addressKey({namespace:MEMORY,key:ptrKey}),{namespace:MEMORY,key:ptrKey,value:{...ptrEntry.value,manifestSha256:nextManifestSha}});
+ if(hasBatches){
+  const cleanBatches=activeBatches.filter(b=>keptBaseOps.has(savedBatchOperation(b))).map(b=>{
+   const op=savedBatchOperation(b),next={...b,status:'saved',operationId:op,savedOperationId:op,attempts:[],error:null};
+   delete next.archivePreviousAttempt;delete next.previousOperation;return next;
+  });
+  byAddr.set(addressKey({namespace:WORK,key:batchesKey}),{namespace:WORK,key:batchesKey,value:cleanBatches});
+ }
+ return [...byAddr.values()].filter(e=>e.namespace!==MEMORY||keptMemoryKeys.has(e.key));
+}
+
 export async function exportMemoryArchive({session,store,cleanMessages=x=>x,check=()=>{},vectorKeys=[]}){
- const docs=await collectArchiveDocuments(store,session.scope,check,vectorKeys),sourceRows=await historySnapshot(session,check);
- const sourceStore=documentStore(docs),repo=new MemoryRepository({store:sourceStore,namespace:MEMORY});await repo.readScope(session.scope);await check();
+ const rawDocs=await collectArchiveDocuments(store,session.scope,check,vectorKeys),sourceRows=await historySnapshot(session,check);
+ const sourceStore=documentStore(rawDocs),repo=new MemoryRepository({store:sourceStore,namespace:MEMORY}),view=await repo.readScope(session.scope);await check();
  const persona=(await optionalLegacyRead(sourceStore,{namespace:WORK,key:workKey(session.scope,'dynamic-persona')})).value;
  const personaChecks=(persona?.batches??[]).filter(b=>b.status==='saved').map(b=>({startIndex:b.startIndex,endIndex:b.endIndex,valid:b.sourceHash===sha256(cleanMessages(sourceRows.slice(b.startIndex,b.endIndex+1).map(({speaker,...m})=>m)))}));
  for(const a of [{namespace:MEMORY,key:memoryPointer(session.scope)},...[...roots,...vectorKeys.flatMap(key=>[key,key+'-jobs-v1',key+'-rebuild-v1',key+'-response-jobs-v1'])].map(name=>({namespace:WORK,key:workKey(session.scope,name)}))]){const before=await optionalLegacyRead(sourceStore,a),after=await optionalLegacyRead(store,a);await check();if(stableStringify(before)!==stableStringify(after))throw fail('导出期间档案发生变化，请重新导出');}
+ const docs=await pruneArchiveDocuments(rawDocs,session.scope,sourceRows,view,check);
+ await new MemoryRepository({store:documentStore(docs),namespace:MEMORY}).readScope(session.scope);await check();
  const data={kind:'memo-memory-archive',version:1,archiveId:session.archive?.archiveId??sha256(makeId('archive')).slice(0,32),scope:clone(session.scope),createdAt:Date.now(),sources:sourceRows.map(descriptor),personaChecks,documents:docs};
  data.hash=await sha256Async({...data,hash:undefined});await check();return data;
 }
@@ -124,8 +200,8 @@ export async function previewMemoryArchive({archive,session,check=()=>{}}){
  const persona=(await optionalLegacyRead(store,{namespace:WORK,key:workKey(archive.scope,'dynamic-persona')})).value;
  const through=prefix-1;let summaryThrough=through,personaThrough=through;
  for(const p of archive.personaChecks??[])if(!p.valid)personaThrough=Math.min(personaThrough,p.startIndex-1);
- const byId=new Map(archive.sources.map(s=>[s.id,s]));
- for(const h of view.records.history??[]){if(h.excluded)continue;for(const ref of h.coverage?.sourceRefs??[]){if(ref.sourceId.startsWith('user-note'))continue;const s=byId.get(ref.sourceId);if(!s||s.hash!==ref.hash||s.version!==ref.version)summaryThrough=Math.min(summaryThrough,s?s.index-1:-1);}}
+ const byId=new Map(archive.sources.map(s=>[s.id,s])),activeOps=new Set(rows.filter(r=>r.status==='saved').map(savedBatchOperation).filter(Boolean));
+ for(const h of view.records.history??[]){if(h.excluded)continue;const baseOp=String(h.operationId??'').split('/child-')[0];if(rows.length&&baseOp.startsWith('product-summary_')&&!activeOps.has(baseOp))continue;for(const ref of h.coverage?.sourceRefs??[]){if(ref.sourceId.startsWith('user-note'))continue;const s=byId.get(ref.sourceId);if(!s||s.hash!==ref.hash||s.version!==ref.version)summaryThrough=Math.min(summaryThrough,s?s.index-1:-1);}}
  // Each stream keeps its independently completed batches. A partial persona
  // batch must not discard a complete main summary over the same prefix.
  const kept=rows.filter(r=>r.status==='saved'&&r.endIndex<=summaryThrough);
@@ -178,6 +254,20 @@ export async function resolveArchiveSession(session,global){
  global=losslessStore(global);
  const found=await optionalLegacyRead(global,bindingAddress(session.scope));if(!found.found)return session;
  const b=found.value;if(b?.kind!=='memo-archive-binding'||b.version!==1||stableStringify(b.hostScope)!==stableStringify(session.scope)||!Array.isArray(b.sources))throw fail('档案绑定无法读取，已有档案保留');normalizeScope(b.scope);
+ if(b.sources.length&&typeof session.handle?.history?.tail==='function'){
+  let page=null;try{page=await session.handle.history.tail({limit:500});}catch{page=null;}
+  if(page&&Array.isArray(page.messages)&&Number.isSafeInteger(page.startIndex)&&page.startIndex>=0){
+   if(!page.messages.length)return session;
+   const matchAt=(raw,idx)=>idx<b.sources.length&&sameBody(b.sources[idx],{...normalizeHostMessage(raw,idx),speaker:String(raw.name??'')});
+   let anchored=page.messages.some((raw,i)=>matchAt(raw,page.startIndex+i));
+   if(!anchored&&page.startIndex>0&&typeof session.handle.history.before==='function'){
+    let cur=page,steps=0;
+    while(cur.startIndex>0&&steps++<20000){try{cur=await session.handle.history.before(cur,{limit:500});}catch{cur=null;break;}if(!cur||!Array.isArray(cur.messages)||!Number.isSafeInteger(cur.startIndex))break;}
+    if(cur?.startIndex===0&&cur.messages.length)anchored=matchAt(cur.messages[0],0);
+   }
+   if(!anchored)return session;
+  }
+ }
  const canonicalMessage=(raw,index)=>{const old=b.sources[index];if(!old)return raw;const current={...normalizeHostMessage(raw,index),speaker:String(raw.name??'')};return sameBody(old,current)?{...raw,id:old.id,version:old.version}:raw;};
  const mapPage=page=>({...page,messages:page.messages.map((raw,i)=>canonicalMessage(raw,page.startIndex+i))});
  const history={tail:async o=>mapPage(await session.handle.history.tail(o)),before:async(p,o)=>mapPage(await session.handle.history.before(p,o))};

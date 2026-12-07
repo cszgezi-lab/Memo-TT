@@ -194,7 +194,7 @@ export async function exportProductJson(data, name, {
   timeoutMs = 30000,
   preferBrowser = false,
 } = {}) {
-  const text = JSON.stringify(data, null, 2);
+  const text = data?.kind === 'memo-memory-archive' ? JSON.stringify(data) : JSON.stringify(data, null, 2);
   if (typeof text !== 'string' || !text.trim()) throw exportFailure('导出内容不可用，未开始保存；原数据保留。', 'export_payload_invalid', { stage: 'export_prepare' });
   const blob = new Blob([text], { type: 'application/json' });
   const isAndroid = Boolean(host?.[BRIDGE_NAME]) || /android/i.test(host?.navigator?.userAgent ?? '');

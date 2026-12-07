@@ -9,6 +9,7 @@ import { parseFloorSpan, parseInlineList } from './memo2-yaml.js';
 import { sourceFloors, narrativeText, recordTitle } from './product-narrative.js';
 import { factKey, factValue } from './product-person-profiles.js';
 import { foldName } from './persona-identity.js';
+import { hasSpeechEvidence } from './memory-evidence.js';
 
 export const DIY_UPDATE_MODES = Object.freeze(['overwrite', 'evolve', 'append']);
 export const DIY_SCOPES = Object.freeze(['character', 'global']);
@@ -23,9 +24,9 @@ export const DIY_UPDATE_MODE_LABELS = Object.freeze({
 const THREAD_STATE_MAP = new Map([
   ['新增', 'accepted'],
   ['建立', 'accepted'],
-  ['进行中', 'in_progress'],
-  ['推进', 'in_progress'],
-  ['延续', 'in_progress'],
+  ['进行中', 'accepted'],
+  ['推进', 'accepted'],
+  ['延续', 'accepted'],
   ['完结', 'completed'],
   ['完成', 'completed'],
   ['已兑现', 'completed'],
@@ -34,7 +35,7 @@ const THREAD_STATE_MAP = new Map([
   ['作废', 'canceled'],
   ['放弃', 'canceled'],
   ['accepted', 'accepted'],
-  ['in_progress', 'in_progress'],
+  ['in_progress', 'accepted'],
   ['completed', 'completed'],
   ['canceled', 'canceled'],
   ['declined', 'declined'],
@@ -183,11 +184,125 @@ function resolveTargetEvent(targetSpec, existingEventIndex) {
   return null;
 }
 
+function stripOuterQuotes(s) {
+  let text = String(s ?? '').trim();
+  while (
+    text.length >= 2 &&
+    ((text.startsWith('「') && text.endsWith('」')) ||
+      (text.startsWith('“') && text.endsWith('”')) ||
+      (text.startsWith('『') && text.endsWith('』')) ||
+      (text.startsWith('"') && text.endsWith('"')) ||
+      (text.startsWith("'") && text.endsWith("'")))
+  ) {
+    text = text.slice(1, -1).trim();
+  }
+  return text;
+}
+
+function parseDialogueCandidates(rawList, defaultSpeaker = '') {
+  const items = Array.isArray(rawList) ? rawList : (rawList ? [rawList] : []);
+  const parsed = [];
+  const displayStrings = [];
+  for (const item of items) {
+    if (!item) continue;
+    if (typeof item === 'object') {
+      const speaker = String(item.speaker || defaultSpeaker || '').trim();
+      const to = String(item.to || '').trim();
+      const text = stripOuterQuotes(item.text);
+      const context = String(item.context || '').trim();
+      const meaning = String(item.meaning || '').trim();
+      if (!text) continue;
+      displayStrings.push(`${speaker ? `${speaker}${to ? `对${to}` : ''}：` : ''}${text}`);
+      if (speaker) parsed.push({ speaker, to, text, context, meaning, floors: item.floors });
+      continue;
+    }
+    const rawStr = String(item).trim();
+    if (!rawStr || /^(?:无|空|null|none|\[\])$/i.test(rawStr)) continue;
+    displayStrings.push(stripOuterQuotes(rawStr));
+    let body = rawStr;
+    let context = '';
+    const ctxMatch = /^(.*[”」』"])\s*[（(]([^）)]{1,120})[）)]\s*$/u.exec(body);
+    if (ctxMatch) {
+      body = ctxMatch[1].trim();
+      context = ctxMatch[2].trim();
+    }
+    let speaker = defaultSpeaker;
+    let to = '';
+    let quotePart = body;
+    const prefixMatch = /^(?:([^：:「“"（(\s]{1,24}?)\s*(?:对|向)\s*([^：:「“"（(\s]{1,24}?)|(?:对|向)\s*([^：:「“"（(\s]{1,24}?)|([^：:「“"（(\s]{1,24}?))\s*[：:]\s*([\s\S]+)$/u.exec(body);
+    if (prefixMatch) {
+      if (prefixMatch[1]) { speaker = prefixMatch[1].trim(); to = prefixMatch[2].trim(); }
+      else if (prefixMatch[3]) { to = prefixMatch[3].trim(); }
+      else if (prefixMatch[4]) { speaker = prefixMatch[4].trim(); }
+      quotePart = prefixMatch[5].trim();
+    }
+    const quotedInner = /[“「『"]([^”」』"]+)[”」』"]/u.exec(quotePart);
+    const text = stripOuterQuotes(quotedInner ? quotedInner[1] : quotePart);
+    if (speaker && text) parsed.push({ speaker, to, text, context, meaning: '' });
+  }
+  return { parsed, displayStrings: [...new Set(displayStrings.filter(Boolean))] };
+}
+
+function resolveVerifiedDialogues(candidates, sourceMessages = []) {
+  const verified = [];
+  const extraRefs = [];
+  for (const cand of candidates ?? []) {
+    if (!cand?.speaker || !cand?.text) continue;
+    let matchedText = cand.text;
+    let hits = (sourceMessages ?? []).filter(m => hasSpeechEvidence(m.text, matchedText, cand.speaker));
+    if (!hits.length) {
+      for (const seg of cand.text.split(/[。！？；\n]+/u).map(s => stripOuterQuotes(s)).filter(s => s.length >= 4)) {
+        const subHits = (sourceMessages ?? []).filter(m => hasSpeechEvidence(m.text, seg, cand.speaker));
+        if (subHits.length) {
+          matchedText = seg;
+          hits = subHits;
+          break;
+        }
+      }
+    }
+    if (!hits.length) continue;
+    const refs = hits.map(m => ({
+      sourceId: m.id,
+      version: m.version,
+      hash: m.hash,
+      contentHash: m.contentHash,
+      ...(m.fragmentId ? { fragmentId: m.fragmentId } : {}),
+    }));
+    extraRefs.push(...refs);
+    verified.push({
+      speaker: cand.speaker,
+      ...(cand.to ? { to: cand.to } : {}),
+      text: matchedText,
+      ...(cand.context ? { context: cand.context } : {}),
+      ...(cand.meaning ? { meaning: cand.meaning } : {}),
+      sourceRefs: refs,
+    });
+  }
+  return { verified, extraRefs };
+}
+
+function mergeUniqueRefs(...lists) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const r of list ?? []) {
+      if (!r?.sourceId) continue;
+      const k = `${r.sourceId}\0${r.fragmentId ?? ''}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(r);
+    }
+  }
+  return out;
+}
+
+const GENERIC_AUDIENCE_RE = /^(?:公开|全员|众人|在场众人|所有人|大家|未知|无|未注明|旁人|路人)$/u;
+
 /**
  * Convert parsed Memo 2.0/2.2 Event-Centric YAML into a valid standard DraftBundle
  * compatible with MemoryRepository, validateDraftBundle, batch management & archives.
  */
-export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages = [], customModules = [], starredFloors = [], existingEventIndex = null } = {}) {
+export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages = [], customModules = [], starredFloors = [], existingEventIndex = null, existingFacts = [] } = {}) {
   if (parsed?._format === 'legacy_json' && parsed.rawBundle) {
     return clone(parsed.rawBundle);
   }
@@ -220,17 +335,20 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
   const commitmentChanges = [];
   const entityFactChanges = [];
   const awarenessChanges = [];
+  const personaChanges = [];
+  const performanceHints = [];
+  const confirmedFactKeys = new Set(
+    (Array.isArray(existingFacts) ? existingFacts : [])
+      .filter(f => f && f.confirmed === true)
+      .map(f => `${foldName(f.entity ?? f.entityId ?? '')}\0${foldName(f.field ?? f.key ?? '')}`)
+  );
 
   const pushEventRecord = (rawEv, idx, isUpdate = false) => {
     const body = String(rawEv.body ?? rawEv.summary ?? '').trim();
     const targetMeta = resolveTargetEvent(rawEv.targetEvent, existingEventIndex);
     const title = String(rawEv.title ?? '').trim() || targetMeta?.title || body.slice(0, 28);
     if (!body && !title) return;
-    const refs = matchSourceRefs(rawEv.floors, sourceMessages);
-    const refFloors = refs.map(r => {
-      const m = sourceMessages.find(s => s.id === r.sourceId);
-      return m?.index;
-    }).filter(Number.isInteger);
+    const baseRefs = matchSourceRefs(rawEv.floors, sourceMessages);
     const participants = parseInlineList(rawEv.participants);
     const searchCues = parseInlineList(rawEv.searchCues);
     const knownBy = parseInlineList(rawEv.knownBy);
@@ -238,11 +356,22 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
     const location = normalizeLocation(rawEv.location);
     const time = String(rawEv.time ?? '').trim();
     const evolutionSteps = normalizeEvolutionSteps(rawEv.evolution);
-    const keyDialogues = parseInlineList(rawEv.keyDialogues);
+    const { parsed: dialogueCands, displayStrings: focusDialogues } = parseDialogueCandidates(rawEv.keyDialogues, '');
+    const { verified: verifiedEventDialogues, extraRefs: dialogueRefs } = resolveVerifiedDialogues(dialogueCands, sourceMessages);
+    const refs = mergeUniqueRefs(baseRefs, dialogueRefs);
+    const refFloors = refs.map(r => {
+      const m = sourceMessages.find(s => s.id === r.sourceId);
+      return m?.index;
+    }).filter(Number.isInteger);
     const eventStatus = normalizeEventStatus(rawEv.status);
     const eventKey = targetMeta?.eventKey || stableRecordId('evk', [foldName(title) || idx, minFloor]);
     const id = stableRecordId(isUpdate ? 'm2-ev-upd' : 'm2-micro', [minFloor, maxFloor, idx, eventKey, title, refs.map(r => r.sourceId)]);
     const hasStar = refFloors.some(f => starredFloorSet.has(f));
+    const effectiveParticipants = participants.length ? participants : (targetMeta?.participants ?? []);
+    const effectiveKnownBy = knownBy.length ? knownBy : (effectiveParticipants.length ? [...effectiveParticipants] : (targetMeta?.knownBy ?? []));
+    const recallSummaryText = (body || evolutionSteps.at(-1) || title).length > 180
+      ? `${(body || evolutionSteps.at(-1) || title).slice(0, 180).trimEnd()}…`
+      : (body || evolutionSteps.at(-1) || title);
     events.push({
       id,
       memo2Version: 2,
@@ -251,19 +380,18 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
       ...(targetMeta?.id ? { updatesEventId: targetMeta.id } : {}),
       eventStatus,
       ...(evolutionSteps.length ? { evolutionSteps } : {}),
-      ...(keyDialogues.length ? { focusDialogues: keyDialogues } : {}),
+      ...(focusDialogues.length ? { focusDialogues } : {}),
+      ...(verifiedEventDialogues.length ? { keyDialogues: verifiedEventDialogues } : {}),
       ...(hasStar ? { starred: true } : {}),
       title,
       description: body || evolutionSteps.join('\n') || title,
-      recallSummary: (body || evolutionSteps.at(-1) || title).length > 180
-        ? `${(body || evolutionSteps.at(-1) || title).slice(0, 180).trimEnd()}…`
-        : (body || evolutionSteps.at(-1) || title),
-      participants: participants.length ? participants : (targetMeta?.participants ?? []),
+      recallSummary: recallSummaryText,
+      participants: effectiveParticipants,
       location: location || undefined,
       temporal: time ? { occurredAt: time } : undefined,
       tags: searchCues,
       searchCues,
-      knownBy: knownBy.length ? knownBy : (participants.length ? [...participants] : (targetMeta?.knownBy ?? [])),
+      knownBy: effectiveKnownBy,
       ...(infoGap ? { infoGap } : {}),
       floorRange: refFloors.length ? [Math.min(...refFloors), Math.max(...refFloors)] : [minFloor, maxFloor],
       state: eventStatus === '已完结' ? 'completed' : eventStatus === '已取消' ? 'canceled' : 'accepted',
@@ -272,6 +400,49 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
       importance: hasStar ? 10 : 7,
       sourceRefs: refs,
     });
+
+    const knownFolded = new Set();
+    for (const person of effectiveKnownBy) {
+      const cleanPerson = String(person ?? '').trim();
+      if (!cleanPerson || GENERIC_AUDIENCE_RE.test(cleanPerson)) continue;
+      const pk = foldName(cleanPerson);
+      if (!pk || knownFolded.has(pk)) continue;
+      knownFolded.add(pk);
+      awarenessChanges.push({
+        id: stableRecordId('m2-aware', [id, cleanPerson, 'known']),
+        memo2Version: 2,
+        eventRef: id,
+        person: cleanPerson,
+        knowledge: `${title}：${recallSummaryText}`,
+        status: 'known',
+        via: 'witnessed',
+        learnedAt: time || { kind: 'unknown' },
+        epistemicStatus: 'observed',
+        sourceRefs: refs,
+      });
+    }
+    if (infoGap) {
+      const candidateActors = [...new Set([
+        ...effectiveParticipants,
+        ...(parsed?.characterUpdates ?? []).map(c => String(c?.name ?? '').trim()),
+      ].filter(n => n && !GENERIC_AUDIENCE_RE.test(n)))];
+      for (const actor of candidateActors) {
+        const ak = foldName(actor);
+        if (!ak || knownFolded.has(ak) || !infoGap.includes(actor)) continue;
+        awarenessChanges.push({
+          id: stableRecordId('m2-aware-gap', [id, actor, infoGap.slice(0, 40)]),
+          memo2Version: 2,
+          eventRef: id,
+          person: actor,
+          knowledge: `${title}（信息差）：${infoGap}`,
+          status: 'explicitly_unaware',
+          via: 'unknown',
+          learnedAt: { kind: 'unknown' },
+          epistemicStatus: 'observed',
+          sourceRefs: refs,
+        });
+      }
+    }
   };
 
   // 1A. 事件更新（覆盖式演进更新已有事件）
@@ -348,16 +519,19 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
     const title = String(thread.title ?? '').trim();
     const content = String(thread.content ?? '').trim();
     if (!title && !content) continue;
-    const state = THREAD_STATE_MAP.get(String(thread.status ?? '新增').trim()) ?? 'accepted';
+    const rawThreadStatus = String(thread.status ?? '新增').trim();
+    const state = THREAD_STATE_MAP.get(rawThreadStatus) ?? 'accepted';
+    const isProgressing = /^(?:推进|推进中|延续|in_progress)$/i.test(rawThreadStatus);
     const participants = parseInlineList(thread.participants);
     const knownBy = parseInlineList(thread.knownBy);
     const refs = matchSourceRefs(thread.floors, sourceMessages);
     const time = String(thread.time ?? '').trim();
     commitmentChanges.push({
-      id: stableRecordId('m2-thread', [minFloor, maxFloor, idx, title, state]),
+      id: stableRecordId('m2-thread', [minFloor, maxFloor, idx, title, state, rawThreadStatus]),
       memo2Version: 2,
       title: title || content.slice(0, 28),
       threadTitle: title || content.slice(0, 28),
+      ...(isProgressing ? { threadStatus: '推进中' } : {}),
       content: content || title,
       participants,
       state,
@@ -369,7 +543,88 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
     });
   }
 
-  // 5. DIY 固定字段 -> entityFactChanges (only authorized active summary modules)
+  // 5. 人物更新 -> entityFactChanges + personaChanges / performanceHints (innerLife + keyDialogues)
+  for (const [cIdx, cu] of (parsed?.characterUpdates ?? []).entries()) {
+    const name = String(cu?.name ?? '').trim();
+    if (!name || /^(?:无|空|未知|null|none)$/i.test(name)) continue;
+    const baseRefs = matchSourceRefs(cu.floors, sourceMessages);
+    const time = String(cu.time ?? '').trim() || macroTime;
+
+    const attrEntries = cu.attributes && typeof cu.attributes === 'object' && !Array.isArray(cu.attributes)
+      ? Object.entries(cu.attributes)
+      : [];
+    for (const [rawField, rawVal] of attrEntries) {
+      const field = canonicalLegacyFieldLabel(String(rawField ?? '').trim());
+      const val = String(rawVal ?? '').replace(RPG_PAREN_GAUGE_RE, '').trim();
+      if (!field || !val || /^(?:无|空|未知|未变|null|none)$/i.test(val)) continue;
+      if (LEGACY_NOISY_FACT_RE.test(field) || LEGACY_NOISY_FACT_RE.test(val)) continue;
+      if (confirmedFactKeys.has(`${foldName(name)}\0${foldName(field)}`)) continue;
+      entityFactChanges.push({
+        id: stableRecordId('m2-char-fact', [minFloor, maxFloor, cIdx, name, field, val.slice(0, 60)]),
+        memo2Version: 2,
+        entity: name,
+        field,
+        to: val,
+        ...(time ? { temporal: { occurredAt: time } } : {}),
+        epistemicStatus: 'observed',
+        importance: 7,
+        sourceRefs: baseRefs,
+      });
+    }
+
+    const personaShift = String(cu.personaShift ?? '').trim();
+    const cleanPersona = /^(?:无|空|未变|null|none|\[\])$/i.test(personaShift) ? '' : personaShift;
+    const innerLifeRaw = String(cu.innerLife ?? '').trim();
+    const cleanInner = /^(?:无|空|未知|null|none|\[\])$/i.test(innerLifeRaw) ? '' : innerLifeRaw;
+    const { parsed: dialogueCands } = parseDialogueCandidates(cu.keyDialogues, name);
+    const { verified: verifiedDialogues, extraRefs: dialogueRefs } = resolveVerifiedDialogues(dialogueCands, sourceMessages);
+    const mergedRefs = mergeUniqueRefs(baseRefs, dialogueRefs);
+    const innerLifeObj = cleanInner
+      ? {
+          stage: '本阶段心声',
+          text: cleanInner,
+          cause: cleanPersona || '',
+          basis: 'observed',
+          status: 'current',
+          origin: 'source_monologue',
+        }
+      : null;
+
+    if (cleanPersona) {
+      personaChanges.push({
+        id: stableRecordId('m2-char-persona', [minFloor, maxFloor, cIdx, name, cleanPersona.slice(0, 60)]),
+        memo2Version: 2,
+        subject: name,
+        aspect: '阶段变化',
+        object: '当前处境',
+        context: macroLocation || '本阶段剧情',
+        scope: '剧情阶段',
+        expiresAt: null,
+        description: cleanPersona,
+        ...(time ? { temporal: { occurredAt: time } } : {}),
+        ...(innerLifeObj ? { innerLife: innerLifeObj } : {}),
+        ...(verifiedDialogues.length ? { keyDialogues: verifiedDialogues } : {}),
+        epistemicStatus: 'observed',
+        importance: 7,
+        sourceRefs: mergedRefs,
+      });
+    } else if (innerLifeObj || verifiedDialogues.length) {
+      performanceHints.push({
+        id: stableRecordId('m2-char-hint', [minFloor, maxFloor, cIdx, name, (cleanInner || verifiedDialogues[0]?.text || '').slice(0, 60)]),
+        memo2Version: 2,
+        subject: name,
+        description: cleanInner || `${name}的关键台词记录`,
+        ...(macroLocation ? { context: macroLocation } : {}),
+        ...(time ? { temporal: { occurredAt: time } } : {}),
+        ...(innerLifeObj ? { innerLife: innerLifeObj } : {}),
+        ...(verifiedDialogues.length ? { keyDialogues: verifiedDialogues } : {}),
+        epistemicStatus: 'observed',
+        sourceRefs: mergedRefs,
+      });
+    }
+  }
+
+  // 6. DIY 固定字段 -> entityFactChanges (only authorized active summary modules)
   for (const [idx, diy] of (parsed?.diyUpdates ?? []).entries()) {
     const matched = matchDiyDefinition(diy, customModules);
     if (!matched) continue;
@@ -405,9 +660,9 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
     awarenessChanges,
     entityFactChanges,
     relationshipChanges,
-    personaChanges: [],
+    personaChanges,
     commitmentChanges,
-    performanceHints: [],
+    performanceHints,
     summaryView,
     conflicts: [],
     coverage: {

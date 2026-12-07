@@ -378,6 +378,7 @@ function remapReferences(record, idMap) {
 function materializeBundle(bundle, scope, existingAliases = {}, previousRecords = null) {
   const idMap = new Map(Object.entries(existingAliases?.idAliases ?? existingAliases ?? {}));
   for (const ambiguousId of Object.keys(existingAliases?.idAliasAmbiguities ?? {})) idMap.delete(ambiguousId);
+  const localIdMap = new Map();
   const all = [...(bundle.events ?? []), ...(bundle.awarenessChanges ?? []), ...(bundle.entityFactChanges ?? []), ...(bundle.relationshipChanges ?? []), ...(bundle.personaChanges ?? []), ...(bundle.commitmentChanges ?? []), ...(bundle.performanceHints ?? []), ...(bundle.summaryView ?? []), ...(bundle.conflicts ?? [])];
   const priorByIdentity = new Map();
   for (const record of previousRecords?.events ?? []) {
@@ -396,10 +397,13 @@ function materializeBundle(bundle, scope, existingAliases = {}, previousRecords 
     const priorId = record.mergeReview?.status==='pending' ? null : (identity ? priorByIdentity.get(identity) : null) ?? (previousRecords?.events??[]).find(e=>exactEventDuplicate(e,record))?.id;
     const durableId = priorId ?? `memory_${sha256(`${scopeKey(scope)}|${bundle.operationId}|${record.id}|${identity ?? ''}|${bundle.sourceRevision ?? ''}|${stableStringify(record)}`).slice(0, 28)}`;
     idMap.set(record.id, durableId);
+    localIdMap.set(record.id, durableId);
   }
   for (const record of all) {
     if (!isTemporaryId(record?.id) || (bundle.events ?? []).some((event) => event?.id === record.id)) continue;
-    idMap.set(record.id, `memory_${sha256(`${scopeKey(scope)}|${bundle.operationId}|${record.id}|${stableStringify(record)}`).slice(0, 28)}`);
+    const durableId = `memory_${sha256(`${scopeKey(scope)}|${bundle.operationId}|${record.id}|${stableStringify(record)}`).slice(0, 28)}`;
+    idMap.set(record.id, durableId);
+    localIdMap.set(record.id, durableId);
   }
   const result = clone(bundle);
   for (const category of CATEGORIES) result[category] = (bundle[category] ?? []).map((record) => {
@@ -408,7 +412,7 @@ function materializeBundle(bundle, scope, existingAliases = {}, previousRecords 
     return next;
   });
   result.coverage = clone(bundle.coverage);
-  result.idMap = Object.fromEntries(idMap);
+  result.idMap = Object.fromEntries(localIdMap);
   return result;
 }
 

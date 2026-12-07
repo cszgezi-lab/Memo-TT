@@ -1075,7 +1075,7 @@ export class SummaryEngine {
               }catch{/* not JSON envelope */}
             }
             const parsedMemo2=parseMemo2Yaml(text);
-            return memo2ToDraftBundle(parsedMemo2,{sourceMessages:child.sourceMessages,bridgeMessages:child.bridgeMessages,customModules:this.customModules,starredFloors:this.starredFloors,existingEventIndex:request.memo2Payload?.existingEventIndex??null});
+            return memo2ToDraftBundle(parsedMemo2,{sourceMessages:child.sourceMessages,bridgeMessages:child.bridgeMessages,customModules:this.customModules,starredFloors:this.starredFloors,existingEventIndex:request.memo2Payload?.existingEventIndex??null,existingFacts:context.authoritativeRecords?.entityFactChanges??[]});
           }
           return parseEvidence(answer,{allowRowRecovery:true,allowToolTransport:this.summaryArmor.antiTruncation,onMetadata:metadata=>emit('response',{...baseDetails,...metadata,elapsedMs:this.now()-started}),onNormalize:details=>details.skippedRecords?reportSkipped(details):emit('normalize',{...baseDetails,...details},details.duplicateEmptyModules?'warning':'success')});
         };

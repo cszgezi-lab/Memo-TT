@@ -9,7 +9,7 @@
 
 import { activeModules } from './product-custom-modules.js';
 import { renderSummaryStateSnapshot, parseInlineList } from './memo2-yaml.js';
-import { DIY_UPDATE_MODE_LABELS, isTerminalThreadState, extractKnownBy, consolidateEvolvingEvents } from './memo2-schema.js';
+import { DIY_UPDATE_MODE_LABELS, isTerminalThreadState, extractKnownBy, consolidateEvolvingEvents, cleanLegacyCharacterFacts } from './memo2-schema.js';
 import { sourceFloors, narrativeText, recordTitle } from './product-narrative.js';
 import { foldName } from './persona-identity.js';
 import { factKey, factValue } from './product-person-profiles.js';
@@ -169,12 +169,14 @@ export const MEMO2_SUMMARY_SYSTEM_PROMPT = `你是中文剧情记忆整理员。
    字段：目标事件（填编号如 E1 或原标题）、标题、状态（进行中 / 已完结 / 已取消）、时间、地点、参与人、检索线索、演变过程（列表，按先后简述关键节点）、经过（合并后的完整叙事与最新进展）、关键原话（可选）、知情人（实际知晓该事件的人物名单，公开场合写 [公开]）、信息差（谁不知情或误以为什么，无则留空）、依据楼层（本批相关楼层，如 588-600）。
 2. 新增事件（本批新发生的独立事件）：
    字段：标题、状态（进行中 / 已完结）、时间、地点、参与人、检索线索（4–8 个专有名词、物品/技术/组织/地点与上位概念词）、演变过程（列表）、经过（写清起因、过程、条件与结果）、关键原话（可选）、知情人、信息差（选填）、依据楼层。
-3. 关系演变（仅记录跨阶段的明显转变；无明显转变写 []）：
+3. 人物更新（仅列出本批有实质信息新增或阶段转变的人物；无变化写 []）：
+   字段：姓名、属性（键值映射，更新已有属性时沿用快照中的原字段名覆盖；记录有持续意义的身份、能力/技能、重要持有物、大额资产变动与阶段状态，跳过日常零碎花销与瞬时战斗数值）、人设变化（选填，对特定对象或处境的明显态度/立场转变）、心迹（选填，仅在正文明确描写内心想法或自白时记录）、关键台词（选填，列表项含 对谁 / 原话 / 语境，原话复制引号内原文）、依据楼层。
+4. 关系演变（仅记录跨阶段的明显转变；无明显转变写 []）：
    字段：双方、依据楼层、时间、阶段、变化、知情人。
-4. 长期伏笔（跨章节的重要约定、秘密、长期目标、未解悬念；对照快照更新已有伏笔的推进/完结/取消状态；无变化写 []）：
+5. 长期伏笔（跨章节的重要约定、秘密、长期目标、未解悬念；对照快照更新已有伏笔的推进/完结/取消状态；无变化写 []）：
    字段：标题（更新旧伏笔时沿用原标题）、状态（新增 / 推进 / 完结 / 取消）、依据楼层、时间、相关人、内容、知情人。
-5. 新别称（本批首次明确出现的人物昵称、简称或化名，格式 正式名: [别称]；无新别称写 {}）。
-6. DIY（仅在快照列出启用字段且正文有明确变化时填写；无变化写 []）：
+6. 新别称（本批首次明确出现的人物昵称、简称或化名，格式 正式名: [别称]；无新别称写 {}）。
+7. DIY（仅在快照列出启用字段且正文有明确变化时填写；无变化写 []）：
    字段：区块、对象、字段、更新方式、值、知情人、依据楼层。
 
 写作约定：
@@ -215,6 +217,19 @@ export const MEMO2_SUMMARY_SYSTEM_PROMPT = `你是中文剧情记忆整理员。
     知情人: [角色甲]
     信息差: 角色乙尚未得知密信内容。
     依据楼层: 601-605
+
+人物更新:
+  - 姓名: 角色甲
+    属性:
+      身份与归属: 旧城调查员
+      重要持有物: 关键物证原件、匿名密信
+    人设变化: 对角色乙放下戒备，转为主动掩护其撤离
+    心迹: 内部泄密者尚未浮出水面，交接前暂不宜惊动外围人员。
+    关键台词:
+      - 对谁: 角色乙
+        原话: 三日后午夜按暗号在灯塔碰头，原件由我保管。
+        语境: 档案室夜谈商定转移方案时
+    依据楼层: 588-605
 
 关系演变: []
 
@@ -517,7 +532,27 @@ export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], cus
     }
   }
 
-  // 5. Compact historical event quick-reference (≤ 12 relevant prior events with internal floor tags)
+  // 5. Existing character core attributes for mentioned actors (keeps field names stable for overwriting)
+  const rawCharFacts = Array.isArray(records.entityFactChanges) ? records.entityFactChanges : [];
+  const charFactBuckets = new Map();
+  for (const f of rawCharFacts) {
+    if (!f || f.customModuleId || ['retracted', 'superseded'].includes(f.lifecycleState)) continue;
+    const subj = String(f.entity ?? f.subject ?? '').trim();
+    if (!subj || subj === '全局') continue;
+    const key = foldName(subj);
+    if (!key || (mentionedPeople.size && !mentionedPeople.has(key))) continue;
+    if (!charFactBuckets.has(key)) charFactBuckets.set(key, { subject: subj, rows: [], lastFloor: -1 });
+    const bucket = charFactBuckets.get(key);
+    bucket.rows.push(f);
+    bucket.lastFloor = Math.max(bucket.lastFloor, ...sourceFloors(f));
+  }
+  const existingCharacterFacts = [...charFactBuckets.values()]
+    .sort((a, b) => b.lastFloor - a.lastFloor)
+    .slice(0, 8)
+    .map(b => ({ subject: b.subject, facts: cleanLegacyCharacterFacts(b.rows, { limit: 6 }) }))
+    .filter(b => b.facts.length > 0);
+
+  // 6. Compact historical event quick-reference (≤ 12 relevant prior events with internal floor tags)
   const dirCards = [
     ...(Array.isArray(records.events) ? records.events.map(e => ({ ...e, category: 'events' })) : []),
     ...(Array.isArray(records.summaryView) ? records.summaryView.map(s => ({ ...s, category: 'summaryView' })) : []),
@@ -536,6 +571,7 @@ export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], cus
     historicalDirectory,
     activeThreads,
     relationships,
+    existingCharacterFacts,
     diyStates: diyStates.slice(0, 24),
     diyDefinitions,
   });

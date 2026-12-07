@@ -80,12 +80,6 @@ function automaticMemoryText(settings, monitor) {
   return '自动总结已开启';
 }
 function channelHTML(kind, title) {
-  const focusBtn = kind === 'memory'
-    ? '<button type="button" data-home-open-focus aria-expanded="false">重点</button>'
-    : '';
-  const focusSlot = kind === 'memory'
-    ? '<div class="memo-home-focus-slot" data-home-focus-slot hidden></div>'
-    : '';
   return '<article class="memo-home-channel" data-home-workflow="' + kind + '" data-hybrid-workflow="' + kind + '">' +
     '<div class="memo-home-channel-heading"><h3>'+title+'</h3><button type="button" class="memo-home-sync" data-home-sync="'+kind+'">同步</button><button type="button" data-home-enable="'+kind+'" aria-pressed="false" class="memo-home-enable">启动</button></div><button type="button" class="memo-home-state" data-home-state="'+kind+'" title="查看批次详情">尚未读取</button>' +
     '<div class="memo-home-channel-numbers"><strong data-home-range="' + kind + '">尚无当前批次</strong><span class="memo-home-percent" data-home-percent="' + kind + '">—</span></div>' +
@@ -93,8 +87,7 @@ function channelHTML(kind, title) {
     '<div class="memo-home-channel-phase"><span data-home-progress-label="' + kind + '">本次生成进度</span><span data-home-phase="' + kind + '">尚未开始</span></div>' +
     '<p class="memo-home-coverage" data-home-coverage="' + kind + '">尚无正式结果</p>' +
     '<p class="memo-home-channel-note" data-home-note="' + kind + '"></p>' +
-    '<div class="memo-home-channel-actions"><button type="button" data-home-batches="' + kind + '">批次管理</button><button type="button" data-home-automatic="' + kind + '">自动更新</button><button type="button" data-home-manual="' + kind + '">手动更新</button>' + focusBtn + '<button type="button" data-home-stop="' + kind + '" title="强制停止当前任务，保留已保存结果">强制停止</button></div><small class="memo-home-auto-note" data-home-auto="' + kind + '"></small>' +
-    focusSlot +
+    '<div class="memo-home-channel-actions"><button type="button" data-home-batches="' + kind + '">批次管理</button><button type="button" data-home-automatic="' + kind + '">自动更新</button><button type="button" data-home-manual="' + kind + '">手动更新</button><button type="button" data-home-stop="' + kind + '" title="强制停止当前任务，保留已保存结果">强制停止</button></div><small class="memo-home-auto-note" data-home-auto="' + kind + '"></small>' +
     '</article>';
 }
 
