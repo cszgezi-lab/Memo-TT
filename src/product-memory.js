@@ -12,6 +12,7 @@ import { factValidity, awarenessAssociationSupported } from './memory-evidence.j
 import { originalSourceText, sourceRecallExcerpt, sourceQuote, evidenceTerms, sourceEvidenceQuery, projectSourceForRecall } from './source-recall-evidence.js';
 import { innerLifeText, importantDialoguePacket,markDiaryHistory,characterKeepsakes } from './character-journal.js';
 import { skillEvidencePacket } from './product-skill-evidence.js';
+import { recallMemoryMemo2 } from './memo2-recall.js';
 
 export const CATEGORY_LABELS = Object.freeze({ events: '事件', awarenessChanges: '知情', entityFactChanges: '人物与事实', relationshipChanges: '关系', personaChanges: '人设变化', commitmentChanges: '约定', performanceHints: '演绎参考', summaryView: '楼层摘要', conflicts: '冲突与疑点', knowledge: '资料' });
 /** Short names for the compact category tiles only. At 390px the full labels
@@ -918,8 +919,26 @@ export async function buildPersonaBudgetPlan(attributePlan, settings, { focusQue
   };
 }
 
-export async function recallMemory(cards, query, settings, { vectorAdapter = null, reranker = null, signal, indexCache = null, scopeKey, revision, dictionary=null,focusQuery=query,ordinaryQuery=focusQuery,characterQuery=query,sceneContext='',dossierPeople=[],dossierProfiles=[],playerName='' } = {}) {
+export async function recallMemory(cards, query, settings, { vectorAdapter = null, reranker = null, signal, indexCache = null, scopeKey, revision, dictionary=null,focusQuery=query,ordinaryQuery=focusQuery,characterQuery=query,sceneContext='',dossierPeople=[],dossierProfiles=[],playerName='',customModules=[] } = {}) {
   if(settings.sceneClock)settings={...settings,storyDate:settings.sceneClock.status==='known'?settings.sceneClock.date??'':''};
+  // Memo 2.0 Three-Tier YAML Recall route (default enabled in product settings)
+  if(settings.memo2Enabled===true && settings.memo2YamlOutput!==false){
+    const selected = await selectRecallCardsAsync(cards, settings, { signal });
+    const prepared = indexCache ? await prepareRecallIndex(indexCache, selected, settings, { scopeKey, revision, signal }) : null;
+    const index = prepared?.index ?? new LocalBM25Index(selected, { k1: settings.bm25K1, b: settings.bm25B });
+    return recallMemoryMemo2(cards, query, settings, {
+      vectorAdapter,
+      reranker,
+      signal,
+      index,
+      dictionary,
+      focusQuery,
+      sceneContext,
+      dossierPeople,
+      customModules,
+      sceneTime: currentSceneTime(settings),
+    });
+  }
   const startedAt = globalThis.performance?.now?.() ?? Date.now();
   // Ordinary event cards provide facts and source context. Verbatim historical
   // keyDialogues have one bounded request-time owner below; otherwise a place

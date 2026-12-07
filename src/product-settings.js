@@ -13,6 +13,23 @@ import {getNarrativeConfig} from './narrative-extraction.js';
 export const PRODUCT_SETTINGS_VERSION = 1;
 
 const DEFINITIONS = [
+  {key:'memo2Enabled',label:'启用 Memo 2.0 固定字段 YAML 模式',defaultValue:true,type:'boolean',consumers:['SummaryEngine','recallMemory','ProductApplication']},
+  {key:'memo2YamlOutput',label:'召回以 YAML 注入',defaultValue:true,type:'boolean',consumers:['recallMemory']},
+  {key:'autoStripRpgBlocks',label:'总结与召回自动清洗 RPG 非正文标签',defaultValue:true,type:'boolean',consumers:['SummaryEngine','recallMemory','FocusArchive']},
+  {key:'hotWindowFloors',label:'近景细节窗口（楼数，约25轮）',defaultValue:50,type:'integer',min:10,max:200,consumers:['recallMemoryMemo2']},
+  {key:'warmWindowFloors',label:'阶段概况窗口（楼数，约100轮）',defaultValue:200,type:'integer',min:40,max:600,consumers:['recallMemoryMemo2']},
+  {key:'recentBudgetUnits',label:'近期热+温剧情预算（约近100轮）',defaultValue:6000,type:'integer',min:1000,max:30000,consumers:['recallMemoryMemo2']},
+  {key:'activeStateBudgetUnits',label:'人物关系演变与长期伏笔预算',defaultValue:3000,type:'integer',min:500,max:20000,consumers:['recallMemoryMemo2']},
+  {key:'coldRecallBudgetUnits',label:'远期加权冷召回预算',defaultValue:3500,type:'integer',min:500,max:25000,consumers:['recallMemoryMemo2']},
+  {key:'focusBudgetUnits',label:'重点精记优先预算',defaultValue:2500,type:'integer',min:500,max:15000,consumers:['recallMemoryMemo2']},
+  {key:'coldRecallLimit',label:'远期冷召回条数上限',defaultValue:8,type:'integer',min:2,max:24,consumers:['recallMemoryMemo2']},
+  {key:'focusSummaryFollowSummary',label:'重点精记沿用日常总结连接',defaultValue:true,type:'boolean',consumers:['ProductApplication.focusSummary']},
+  {key:'focusSummaryEndpoint',label:'重点精记 API 地址',defaultValue:'',type:'string',maxLength:2048,consumers:['ProductApplication.focusSummary']},
+  {key:'focusSummaryModel',label:'重点精记模型',defaultValue:'',type:'string',maxLength:240,consumers:['ProductApplication.focusSummary']},
+  {key:'focusSummaryEndpointMode',label:'重点精记地址模式',defaultValue:'base',type:'enum',values:['base','exact','gemini'],consumers:['ProductApplication.focusSummary']},
+  {key:'focusSummaryAuthMode',label:'重点精记认证方式',defaultValue:'bearer',type:'enum',values:['none','bearer','api-key'],consumers:['ProductApplication.focusSummary']},
+  {key:'focusSummaryOutputTokens',label:'重点精记回复上限（Token，0为不限）',defaultValue:8192,type:'integer',min:0,max:131072,consumers:['ProductApplication.focusSummary']},
+  {key:'focusSummaryDeadlineMs',label:'重点精记超时（毫秒）',defaultValue:300000,type:'integer',min:1000,max:600000,consumers:['ProductApplication.focusSummary']},
   {key:'summaryCurrentOnly',label:'仅总结本批正文（不发送旧资料）',defaultValue:false,type:'boolean',consumers:['ProductShellController.createBatch','SummaryEngine']},
   {key:'skillEvidenceEnabled',label:'启用习得依据与能力约束',defaultValue:false,type:'boolean',consumers:['ProductShellController.createBatch','ProductApplication.preview','recallMemory']},
   {key:'personaReviewEnabled',label:'启用按角色辅助精修（额外调用，默认关闭）',defaultValue:false,type:'boolean',consumers:['PersonaRefinement']},
@@ -262,7 +279,8 @@ export const PRODUCT_PERSISTED_SETTING_KEYS = PERSISTED_KEYS;
 // Connection settings belong to this TT installation, not a story or chat.
 // Credentials remain runtime-only and are deliberately absent from this list.
 export const PRODUCT_API_SETTING_KEYS = Object.freeze([
-  ...['provider','assistant','supplement','embedding','rerank','dynamicPersona','personaReview','knowledge'].flatMap(prefix => ['Endpoint','EndpointMode','Model','AuthMode'].map(suffix => prefix + suffix)),
+  ...['provider','focusSummary','assistant','supplement','embedding','rerank','dynamicPersona','personaReview','knowledge'].flatMap(prefix => ['Endpoint','EndpointMode','Model','AuthMode'].map(suffix => prefix + suffix)),
+  'focusSummaryFollowSummary','focusSummaryOutputTokens','focusSummaryDeadlineMs',
   'knowledgeFollowAssistant','knowledgeOutputTokens',
   'assistantFollowSummary','supplementFollowSummary','deadlineMs','summaryDeadlineMs','summaryStreaming','summaryRequestMode','chatRequestsPerMinute','assistantBudgetUnits','assistantOutputTokens',
 ]);

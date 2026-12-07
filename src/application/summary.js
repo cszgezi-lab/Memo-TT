@@ -8,6 +8,7 @@ import { summaryCoverage, missingSummaryRanges, retireIncompleteSyncTails } from
 import { errorDiagnostics } from '../diagnostics.js';
 import { qualityTargets } from '../product-quality-plan.js';
 import { runStorageOperation } from '../reliable-storage.js';
+import { buildFocusSummaryRequest, parseFocusSummaryResponse } from '../product-focus-archive.js';
 
 const QUIET_SUMMARY_PHASES = new Set(['preparation', 'plan', 'range', 'response_saved', 'floors', 'commit']);
 export function shouldRecordSummaryDiagnostic(event) {
@@ -888,5 +889,53 @@ async function manageBatchesTask(ids,action,options,check){
 async function deleteBatch(id,options={}){return manageBatches([id],'delete',options);}
 
 async function restoreBatch(id){return manageBatches([id],'restore');}
-  return Object.freeze({ prepareSummaryChat, previewSummary, summarize, regenerateBatch, retryBatch, retryIncompleteBatches, splitSummaryBatch, previewApplySummaryPrefix, applySummaryPrefix, manageBatches, deleteBatch, restoreBatch, wakeBatchActions });
+async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = false } = {}) {
+    await prepareSummaryChat({ preview: false });
+    const check = appScope.continuationCheck();
+    const lastIndex = await appScope.core.historyTail(); check();
+    const start = Number.isInteger(Number(startIndex)) ? Number(startIndex) : Math.max(0, lastIndex - 10);
+    const end = Number.isInteger(Number(endIndex)) ? Number(endIndex) : lastIndex;
+    if (start < 0 || end < start || end > lastIndex) throw new Error(`楼层范围无效（当前聊天 0–${lastIndex} 楼）`);
+    if (end - start + 1 > 100) throw new Error('单次重点精记最多选择 100 楼，请缩小区间');
+    const c = appScope.client('focusSummary');
+    const op = appScope.begin(false);
+    try {
+      appScope.summaryFeedback('running', `正在使用重点精记模型（${c.profile.model}）整理第 ${start}–${end} 楼…`, 'manual');
+      const range = await appScope.core.readIndependentRange({ startIndex: start, endIndex: end }); op.check();
+      const settings = appScope.core.settings;
+      const payload = buildFocusSummaryRequest({
+        messages: range.messages ?? [],
+        topic: String(topic ?? '').trim(),
+        startIndex: start,
+        endIndex: end,
+        model: c.profile.model,
+        maxTokens: settings.focusSummaryOutputTokens ?? 8192,
+        stripRpg: settings.autoStripRpgBlocks !== false,
+        extraExcludedTags: String(settings.excludedTags ?? '').split(/[,，\s]+/).filter(Boolean),
+      });
+      const response = await c.chatCompletions(payload, { signal: op.signal, timeoutMs: c.profile.timeoutMs, allowUnmarkedJson: true });
+      op.check();
+      let rawText = '';
+      if (typeof response === 'string') rawText = response;
+      else if (typeof response?.body === 'string') rawText = response.body;
+      else if (response?.choices?.[0]?.message?.content) rawText = String(response.choices[0].message.content);
+      else if (Array.isArray(response?.candidates?.[0]?.content?.parts)) rawText = response.candidates[0].content.parts.map(p => p?.text ?? '').join('');
+      else if (typeof response?.text === 'function') rawText = await response.text();
+      const trimmed = rawText.trim();
+      if (trimmed.startsWith('{')) {
+        try {
+          const env = JSON.parse(trimmed);
+          if (typeof env?.choices?.[0]?.message?.content === 'string') rawText = env.choices[0].message.content;
+          else if (Array.isArray(env?.candidates?.[0]?.content?.parts)) rawText = env.candidates[0].content.parts.map(p => p?.text ?? '').join('');
+        } catch { /* plain json or yaml */ }
+      }
+      const entry = parseFocusSummaryResponse(rawText, { startIndex: start, endIndex: end, topic: String(topic ?? '').trim(), pinned: Boolean(pinned), model: c.profile.model });
+      const saved = await appScope.saveFocusArchive(entry);
+      appScope.summaryFeedback('success', `重点精记完成：${saved.title}`, 'manual');
+      return saved;
+    } finally {
+      op.finish();
+    }
+  }
+  return Object.freeze({ prepareSummaryChat, previewSummary, summarize, regenerateBatch, retryBatch, retryIncompleteBatches, splitSummaryBatch, previewApplySummaryPrefix, applySummaryPrefix, manageBatches, deleteBatch, restoreBatch, wakeBatchActions, runFocusSummary });
 }

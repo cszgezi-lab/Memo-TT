@@ -186,6 +186,7 @@ export function createProductShellController({
   onChange = () => {},
   runtimeRules = () => '',
   summaryBundleValidator = () => () => {},
+  customModulesProvider = () => [],
   shouldInvalidate = () => true,
 } = {}) {
   let adapterInstance = adapter;
@@ -562,8 +563,10 @@ export function createProductShellController({
         inputBudget:inputBudgetUnits,outputBudget:outputBudgetUnits,outputReserveUnits:0,recordingRules:rules,trigger:'manual'});
     }
     function engine(){
+      const useMemo2 = settings.memo2Enabled === true && !settings.summaryStaged && !settings.summaryReviewEnabled;
       return new SummaryEngine({repository:repo,model:summaryModel,summaryArmor:summaryPresetFromRules(rules)?.armor,
-        isolateIds:true,packRequests:true,maxInputUnits:inputBudgetUnits,requireFloorSummaries:true,outputReserveUnits:0,now});
+        memo2Enabled:useMemo2,autoStripRpgBlocks:settings.autoStripRpgBlocks!==false,excludedTags:settings.excludedTags,customModules:customModulesProvider(),
+        isolateIds:true,packRequests:true,maxInputUnits:inputBudgetUnits,requireFloorSummaries:!useMemo2,outputReserveUnits:0,now});
     }
     const readFrozen=async row=>{
       const batch=await read(row,row.operationId);
@@ -726,7 +729,8 @@ export function createProductShellController({
     summaryRepository.listRecords=async scope=>(await repository.readScope(scope,{includeOperations:[operationId],excludeOperations,includeHistory:false})).records;
     if(repository.readSummaryContext)summaryRepository.readSummaryContext=(scope,options={})=>repository.readSummaryContext(scope,{...options,includeOperations:[operationId],excludeOperations});
     try {
-      engine = new SummaryEngine({ repository: summaryRepository, model: summaryModel, summaryArmor:summaryPresetFromRules(batch.rules)?.armor, supplementModel:supplementModelFactory?.()??null, staged:state.settings.summaryStaged, verified:state.settings.summaryReviewEnabled, isolateIds:true, packRequests:state.job.requestPlanning==='wire-v1', maxInputUnits: state.settings.inputBudgetUnits, maxSourceUnits: state.job.splitUnits, requireFloorSummaries, stageCrossBatchMerges:batch.rules?.summaryCurrentOnly!==true, recoveryEnabled:true, outputReserveUnits: 0, now });
+      const useMemo2 = state.settings.memo2Enabled === true && !state.settings.summaryStaged && !state.settings.summaryReviewEnabled;
+      engine = new SummaryEngine({ repository: summaryRepository, model: summaryModel, summaryArmor:summaryPresetFromRules(batch.rules)?.armor, supplementModel:supplementModelFactory?.()??null, staged:state.settings.summaryStaged, verified:state.settings.summaryReviewEnabled, memo2Enabled:useMemo2, autoStripRpgBlocks:state.settings.autoStripRpgBlocks!==false, excludedTags:state.settings.excludedTags, customModules:customModulesProvider(), isolateIds:true, packRequests:state.job.requestPlanning==='wire-v1', maxInputUnits: state.settings.inputBudgetUnits, maxSourceUnits: state.job.splitUnits, requireFloorSummaries:requireFloorSummaries && !useMemo2, stageCrossBatchMerges:batch.rules?.summaryCurrentOnly!==true, recoveryEnabled:true, outputReserveUnits: 0, now });
       const result = await engine.process(batch, { signal: preflightAbort.signal, onDiagnostic, allowInvalidToolRetry, onSourcePlan:plan=>{
         if(!tokenValid(token,session)||preflightAbort.signal.aborted||activeTask!==operationId||abortController!==preflightAbort)throw Object.assign(new Error('任务已停止'),{code:'CANCELED'});
         if(plan.operationId!==operationId||plan.sourceRevision!==batch.sourceRevision||stableStringify(plan.scope)!==stableStringify(session.scope))throw Object.assign(new Error('总结来源计划不一致'),{code:'SOURCE_INVALIDATED'});

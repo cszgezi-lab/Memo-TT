@@ -93,9 +93,12 @@ function channelHTML(kind, title) {
 
 export function phoneHomeHTML() {
   return '<section data-view="home" class="memo-phone-home memo-home-workbench" aria-label="'+UI_PRODUCT_LABEL+'总览">'+
-    '<p class="memo-home-chat-state" data-home-chat-state>打开聊天后查看当前工作台。</p>'+
+    '<div class="memo-home-topbar"><p class="memo-home-chat-state" data-home-chat-state>打开聊天后查看当前工作台。</p><span class="memo-tag" data-home-memo2-badge>Memo 2.0 YAML</span></div>'+
+    '<div class="memo-home-stats" data-home-stats><div><span>剧情事件</span><strong data-home-stat-events>0</strong></div><div><span>重点精记</span><strong data-home-stat-focus>0</strong></div><div><span>进行中伏笔</span><strong data-home-stat-threads>0</strong></div><div><span>关系演变</span><strong data-home-stat-rels>0</strong></div></div>'+
     '<div class="memo-home-workspace"><section class="memo-home-channels" aria-label="当前任务">'+
-    channelHTML('memory','记忆整理')+channelHTML('persona','动态人设')+'</section></div>'+
+    channelHTML('memory','记忆整理')+
+    '<article class="memo-home-channel memo-home-focus-card" data-home-focus-card><div class="memo-home-channel-heading"><h3>重点精记</h3><span class="memo-tag" data-home-focus-model>沿用总结</span></div><p class="memo-home-channel-note">针对重大转折、关键对话或核心伏笔，调用独立强模型生成无损精记，在召回时享有最高优先级并支持置顶。</p><div class="memo-home-channel-actions"><button type="button" class="memo-primary" data-home-open-focus>打开重点精记</button><button type="button" data-home-open-timeline>故事时间线</button><button type="button" data-home-open-threads>长期伏笔</button></div></article>'+
+    channelHTML('persona','动态人设（默认关闭）')+'</section></div>'+
     '</section>';
 }
 
@@ -142,6 +145,13 @@ export function paintPhoneHome(panel, s = {}) {
   const personaState = personaBusy ? '运行中' : personaFailures ? personaFailures + ' 批未完成' : candidate ? candidate.saved.length ? '候选尚未应用' : candidate.plan.status === 'paused' ? '计划已暂停' : '计划未完成' : persona.paused ? '已暂停' : '当前空闲';
 
   write('[data-home-chat-state]', s.chatReady ? '当前聊天 · 已连接' : '打开聊天后查看当前工作台。');
+  write('[data-home-memo2-badge]', settings.memo2Enabled !== false ? 'Memo 2.0 YAML' : '兼容 1.x 模式');
+  const cards = itemsOf(s.cards);
+  write('[data-home-stat-events]', String(cards.filter(c => c.category === 'events' && !c.isFocusArchive).length));
+  write('[data-home-stat-focus]', String(itemsOf(s.focusArchives).length));
+  write('[data-home-stat-threads]', String(cards.filter(c => c.category === 'commitmentChanges' && !['completed','canceled','declined'].includes(c.state)).length));
+  write('[data-home-stat-rels]', String(cards.filter(c => c.category === 'relationshipChanges').length));
+  write('[data-home-focus-model]', settings.focusSummaryFollowSummary !== false ? `沿用：${settings.providerModel || '未设置'}` : (settings.focusSummaryModel || '待配置独立模型'));
   const workflows = [
     {
       kind: 'memory', state: memoryState, busy: memoryBusy, failures: memoryFailures, progress: memoryProgress,

@@ -35,6 +35,8 @@ import {extractionHTML,mountExtractionView} from './product-extraction-view.js';
 import {taskMonitorHTML,mountTaskMonitor} from './product-task-monitor.js';
 import {phoneHomeHTML,paintPhoneHome,UI_PRODUCT_LABEL,homeBatchTarget} from './product-phone-home.js';
 import {paintPlannedBatchPreview} from './product-batch-list.js';
+import {focusArchiveHTML,mountFocusArchive} from './product-focus-archive.js';
+import {memo2TimelineHTML,mountMemo2Timeline,longThreadsHTML,mountLongThreads} from './product-memo2-timeline.js';
 
 const ID='memo-product-shell';
 const NAV=['home','memory','people','recall','log','modules'];
@@ -91,6 +93,10 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  <div class="memo-page-context" data-page-context hidden><button type="button" data-page-back>返回</button><span data-page-title></span></div>
  ${phoneHomeHTML()}<details class="memo-card memo-home-task-center" data-home-task-center hidden><summary data-home-drawer-title>当前任务</summary><button type="button" data-home-drawer-close aria-label="收起当前任务">收起</button><div data-home-task-monitor></div><div data-home-workflow-body></div><details class="memo-option-group" data-home-memory-manual><summary>手动整理记忆</summary></details><details class="memo-option-group" data-home-persona-manual><summary>手动更新人物</summary></details></details><section data-view="tasks" hidden>${taskMonitorHTML()}</section>
  <section data-view="memory" class="memo-memory-reading" hidden><header class="memo-memory-header" hidden><h3>记忆</h3><div class="memo-memory-header-actions"><button type="button" data-page="dictionary">字典</button><details class="memo-inline-menu memo-memory-more" data-memory-more><summary>更多</summary><div class="memo-actions"><button type="button" data-page="recall">召回与注入</button><button type="button" data-page="merge">事件合并</button>${button('refresh','刷新')}</div><details class="memo-add-memory" data-add-memory-inline><summary>新增记忆</summary><div data-add-memory-body></div></details></details></div></header>
+ <div class="memo-subtabs" data-memory-subtabs role="tablist" aria-label="剧情记忆视图"><button type="button" data-memory-subtab="timeline" class="active" aria-selected="true">故事时间线</button><button type="button" data-memory-subtab="focus" aria-selected="false">重点精记</button><button type="button" data-memory-subtab="records" aria-selected="false">全部记录</button></div>
+ <div data-memory-subpanel="timeline">${memo2TimelineHTML()}</div>
+ <div data-memory-subpanel="focus" hidden>${focusArchiveHTML()}</div>
+ <div data-memory-subpanel="records" hidden>
  <div class="memo-memory-overview" data-memory-progress hidden><b data-memory-through>尚未保存记忆</b><span data-memory-gap></span><small data-memory-next-batch></small></div>
  <div class="memo-memory-search memo-memory-bar"><input data-search aria-label="搜索记忆" placeholder="搜索记忆"><span class="memo-memory-total" data-memory-total></span><select data-category aria-label="记忆类别" class="memo-sr-only"><option value="all" selected>全部类别</option>${categoryOptions()}<option value="knowledge">资料</option></select></div>
  <div data-memory-categories class="memo-memory-categories memo-memory-tabs" role="tablist" aria-label="记忆类别"></div><p data-category-help class="memo-help" hidden></p>
@@ -99,6 +105,7 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  <details class="memo-memory-dictionary memo-option-group" data-memory-dictionary><summary><span>字典与别称</span><small data-memory-dictionary-count>名称、别称与检索词</small></summary><div data-memory-dictionary-body></div></details>
  <div class="memo-recent" data-recent-changes hidden><h4>最近修改</h4><div data-recent-list><p class="memo-help">还没有记录。</p></div></div>
  <details class="memo-memory-tools memo-card" data-memory-tools hidden><summary>记忆工具与自定义区块</summary>${qualityPanelHTML()}${memoryEditorHTML()}${customModulesHTML()}</details>
+ </div>
  </section>
  <div data-summary-overview hidden><div class="memo-phone-workflows" data-phone-workflows role="tablist" aria-label="总结类型"><button type="button" id="memo-phone-tab-memory" data-phone-workflow="memory" role="tab" aria-selected="true" aria-controls="memo-phone-panel-memory"><b>记忆</b><small data-phone-workflow-status="memory" hidden></small></button><button type="button" id="memo-phone-tab-persona" data-phone-workflow="persona" role="tab" aria-selected="false" aria-controls="memo-phone-panel-persona"><b>人设</b><small data-phone-workflow-status="persona" hidden></small></button></div><div data-summary-modules>${summaryModulesHTML()}</div><details class="memo-card memo-summary-utilities"><summary>复盘与进度检查</summary><div class="memo-feature-switches" aria-label="启用功能"><button type="button" data-feature="memory" aria-pressed="false" aria-describedby="memo-memory-feature-status">记忆功能</button><span id="memo-memory-feature-status" data-feature-status="memory" class="memo-sr-only">未启用</span><button type="button" data-feature="persona" aria-pressed="false" aria-describedby="memo-persona-feature-status">动态人设</button><span id="memo-persona-feature-status" data-feature-status="persona" class="memo-sr-only">未启用</span></div><button type="button" data-action="auto-inspect">检查进度</button>${memoryRetrospectiveHTML()}<details class="memo-summary-settings memo-tag-settings" data-tag-settings><summary>标签管理</summary>${extractionHTML({embedded:true})}</details></details></div>
  <details class="memo-card" data-record-tools hidden><summary>记忆更新设置</summary><div class="memo-record-tabs" hidden><button type="button" data-record-tab="compose" class="active">手动总结</button><button type="button" data-record-tab="automatic">自动总结</button><button type="button" data-record-tab="presets">主总结设置</button><button type="button" data-record-tab="dynamic-persona">人设更新设置</button></div>
@@ -123,22 +130,32 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  // Move the original dictionary and its settings exactly once. Matching,
  // editing and aliases keep the existing nodes and their original writers.
  const settingsRoot=$('[data-view="modules"]'),settingsTiles=new Map([...settingsRoot.querySelectorAll('.memo-tool-list>[data-page]')].map(n=>[n.dataset.page,n]));
- const settingsGroups=[['connections','模型与连接','接口、模型与配置助手',['api','assistant']],['updates','记忆与人物','',[]],['tags','标签管理','按标签名或快捷模板过滤非正文',[]],['recall','召回与注入','检索方式、向量与字典',['retrieval','injection','vectors']],];
+ const settingsGroups=[['connections','模型与连接','日常总结、重点精记、动态人设、向量、重排',['api','assistant']],['memo2','Memo 2.0 YAML 与宽裕预算','固定字段、近百轮热温预算与 RPG 自动清洗',[]],['diy','DIY 固定字段','自定义长期追踪字段（覆盖/演进/追加）',[]],['updates','预设与更新规则','Memo 2.0 提示词预设、动态人设预设',[]],['tags','标签管理','按标签名或快捷模板过滤非正文',[]],['recall','召回与注入','检索方式、向量与字典',['retrieval','injection','vectors']],];
  const settingsDirectory=documentRef.createElement('div');settingsDirectory.className='memo-settings-directory';
  for(const [key,title,caption,pages]of settingsGroups){const group=documentRef.createElement('details');group.className='memo-person-category memo-settings-category';group.dataset.settingsCategory=key;group.innerHTML='<summary><span>'+title+'</span><small>'+caption+'</small></summary><div class="memo-person-category-body"><div class="memo-tool-list"></div></div>';const list=group.querySelector('.memo-tool-list');for(const page of pages){let tile=settingsTiles.get(page);if(!tile){tile=documentRef.createElement('button');tile.type='button';tile.dataset.page=page;tile.innerHTML='<span><strong>向量索引</strong><small>检查与维护已保存的索引</small></span><span aria-hidden="true">›</span>';}list.append(tile);}settingsDirectory.append(group);}
  settingsRoot.querySelector(':scope>.memo-tool-list').remove();settingsRoot.querySelector('header').after(settingsDirectory);
+ const memo2Owner=settingsRoot.querySelector('[data-settings-category="memo2"]');
+ memo2Owner.querySelector('.memo-tool-list').remove();
+ memo2Owner.querySelector(':scope>.memo-person-category-body').innerHTML=`<div data-memo2-settings-form>${settingsSection('memo2')}<div class="memo-actions">${button('save-memo2-settings','保存 Memo 2.0 设置',true)}</div></div>`;
+ const memo2Details=memo2Owner.querySelector('details.memo-card');if(memo2Details){memo2Details.open=true;memo2Details.querySelector(':scope>summary')?.setAttribute('hidden','');}
+ memo2Owner.addEventListener('toggle',()=>{if(memo2Owner.open)fill({apiOnly:true});});
+ const diyOwner=settingsRoot.querySelector('[data-settings-category="diy"]');
+ diyOwner.querySelector('.memo-tool-list').remove();
+ const customModulesEl=$('[data-custom-modules]');
+ if(customModulesEl){diyOwner.querySelector(':scope>.memo-person-category-body').append(customModulesEl);customModulesEl.open=true;}
+ diyOwner.addEventListener('toggle',()=>{if(diyOwner.open)customManagement?.paint(readViewState(app));});
  const settingsUpdate=$('[data-update-settings]');settingsRoot.querySelector('[data-settings-category="updates"]>.memo-person-category-body').append(settingsUpdate);settingsUpdate.classList.add('memo-template-update-settings');
  settingsRoot.querySelector('[data-settings-category="updates"]').addEventListener('toggle',e=>{settingsUpdate.open=e.currentTarget.open;if(e.currentTarget.open){fill({apiOnly:true});painting.flush();}});
  const tagOwner=settingsRoot.querySelector('[data-settings-category="tags"]'),tagForm=$('[data-tag-settings]');tagOwner.querySelector('.memo-tool-list').remove();tagOwner.querySelector(':scope>.memo-person-category-body').append(tagForm);tagForm.open=true;tagForm.querySelector(':scope>summary').hidden=true;tagForm.classList.add('memo-tag-working-form');
  tagOwner.addEventListener('toggle',()=>{if(tagOwner.open){fill({apiOnly:true});extractionView?.paint(readViewState(app));}});
  const tagPreview=$('[data-extraction-preview-panel]'),tagPreviewSummary=tagPreview.querySelector(':scope>summary'),tagPreviewButton=documentRef.createElement('button');tagPreviewButton.type='button';tagPreviewButton.className='memo-section-button';tagPreviewButton.textContent=tagPreviewSummary.textContent;tagPreviewButton.setAttribute('aria-expanded','false');tagPreviewSummary.textContent='';tagPreviewSummary.append(tagPreviewButton);tagPreviewButton.addEventListener('click',e=>{e.preventDefault();tagPreview.open=!tagPreview.open;tagPreviewButton.setAttribute('aria-expanded',String(tagPreview.open));});
- const apiSection=$('[data-view="api"]'),apiOwner=$('[data-settings-category="connections"]');apiOwner.querySelector('summary small').textContent='总结、动态人设、向量、重排';apiOwner.querySelector('.memo-tool-list').hidden=true;apiOwner.querySelector(':scope>.memo-person-category-body').append(apiSection);apiSection.classList.add('memo-inline-api');
+ const apiSection=$('[data-view="api"]'),apiOwner=$('[data-settings-category="connections"]');apiOwner.querySelector('summary small').textContent='日常总结、重点精记、动态人设、向量、重排';apiOwner.querySelector('.memo-tool-list').hidden=true;apiOwner.querySelector(':scope>.memo-person-category-body').append(apiSection);apiSection.classList.add('memo-inline-api');
  const apiTabs=documentRef.createElement('div');apiTabs.className='memo-api-tabs';apiTabs.dataset.apiTabs='';const apiEditors=documentRef.createElement('div');apiEditors.dataset.apiEditors='';apiSection.prepend(apiTabs,apiEditors);
- for(const [kind,title]of [['summary','总结'],['dynamicPersona','动态人设'],['embedding','向量'],['rerank','重排']]){const card=$('[data-api-card="'+kind+'"]'),b=documentRef.createElement('button');b.type='button';b.dataset.apiTab=kind;b.setAttribute('aria-expanded','false');b.innerHTML='<strong>'+title+'</strong><small data-api-tab-model="'+kind+'"></small>';apiTabs.append(b);apiEditors.append(card);card.hidden=true;card.open=true;card.querySelector(':scope>summary').hidden=true;b.addEventListener('click',()=>{const opening=card.hidden;for(const n of apiEditors.children)n.hidden=true;for(const t of apiTabs.children)t.setAttribute('aria-expanded','false');card.hidden=!opening;b.setAttribute('aria-expanded',String(opening));if(opening)fill({apiOnly:true});});}
+ for(const [kind,title]of [['summary','日常总结'],['focusSummary','重点精记'],['dynamicPersona','动态人设'],['embedding','向量'],['rerank','重排']]){const card=$('[data-api-card="'+kind+'"]'),b=documentRef.createElement('button');b.type='button';b.dataset.apiTab=kind;b.setAttribute('aria-expanded','false');b.innerHTML='<strong>'+title+'</strong><small data-api-tab-model="'+kind+'"></small>';apiTabs.append(b);apiEditors.append(card);card.hidden=true;card.open=true;card.querySelector(':scope>summary').hidden=true;b.addEventListener('click',()=>{const opening=card.hidden;for(const n of apiEditors.children)n.hidden=true;for(const t of apiTabs.children)t.setAttribute('aria-expanded','false');card.hidden=!opening;b.setAttribute('aria-expanded',String(opening));if(opening){fill({apiOnly:true});paintApiConnectionSummaries(panel,readViewState(app));}});}
  for(const node of $$('[data-other-models],[data-optional-models],[data-request-compatibility],.memo-inline-api>h3,.memo-inline-api>.memo-help'))node.hidden=true;
  $('[data-api-connections]').hidden=true;
  for(const summary of $$('[data-settings-category]>summary,[data-recall-manager]>summary,[data-current-recall]>summary,[data-recall-module="dictionary"]>summary')){const owner=summary.parentElement,trigger=documentRef.createElement('button');trigger.type='button';trigger.className='memo-section-button';trigger.setAttribute('aria-expanded',String(owner.open));trigger.append(...summary.childNodes);summary.append(trigger);trigger.addEventListener('click',event=>{event.preventDefault();owner.open=!owner.open;trigger.setAttribute('aria-expanded',String(owner.open));});owner.addEventListener('toggle',()=>trigger.setAttribute('aria-expanded',String(owner.open)));}
- const apiBudgetKeys={summary:['summaryRequestMode','inputBudgetUnits','outputBudgetUnits','chatRequestsPerMinute','summaryDeadlineMs','deadlineMs'],dynamicPersona:['dynamicPersonaInputUnits','dynamicPersonaOutputTokens','dynamicPersonaDeadlineMs'],embedding:[],rerank:[]};
+ const apiBudgetKeys={summary:['summaryRequestMode','inputBudgetUnits','outputBudgetUnits','chatRequestsPerMinute','summaryDeadlineMs','deadlineMs'],focusSummary:['focusSummaryOutputTokens','focusSummaryDeadlineMs'],dynamicPersona:['dynamicPersonaInputUnits','dynamicPersonaOutputTokens','dynamicPersonaDeadlineMs'],embedding:[],rerank:[]};
  for(const [kind,keys]of Object.entries(apiBudgetKeys)){const grid=documentRef.createElement('div');grid.className='memo-api-budgets';grid.dataset.apiBudgets=kind;$('[data-api-card="'+kind+'"] .memo-api-editor').append(grid);for(const key of keys){const field=$('[data-setting="'+key+'"]')?.closest('label');if(field)grid.append(field);}}
  for(const [key,label]of [['inputBudgetUnits','输入预算'],['outputBudgetUnits','回复上限'],['chatRequestsPerMinute','RPM'],['summaryDeadlineMs','总结超时（毫秒）'],['deadlineMs','连接超时（毫秒）'],['dynamicPersonaInputUnits','输入预算'],['dynamicPersonaOutputTokens','回复上限'],['dynamicPersonaDeadlineMs','超时（毫秒）']]){const span=$('[data-setting="'+key+'"]')?.closest('label')?.querySelector('span');if(span)span.textContent=label;}
  apiSection.querySelector(':scope>[data-action="save-settings"]')?.remove();
@@ -248,11 +265,38 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  $('[data-persona-injection-close]').addEventListener('click',closePersonaInjection);
  personaInjectionDialog.addEventListener('click',e=>{if(e.target===personaInjectionDialog)closePersonaInjection();});
  personaInjectionDialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();closePersonaInjection();}else if(e.key==='Tab'){e.preventDefault();personaInjectionDialog.querySelector('button').focus();}});
- const modelRequests=new Map(),dirtyApi=new Set();let autoStartDirty=false,autoScope=null,personEditor=null,knowledgeView=null;let runtimeLogPage='';let management=null,customManagement=null,logView=null,dictionaryView=null,recallView=null,mergeView=null;let presetView=null,journalView=null,memoryRetrospectiveView=null,taskMonitorView=null;let floating=null,lastFeedbackId=null,noticeText='就绪',noticeLevel='info';
+ let memorySubtab='timeline',peopleSubtab='profiles';
+ const peopleSection=$('[data-view="people"]');
+ if(peopleSection){
+   const subtabs=documentRef.createElement('div');
+   subtabs.className='memo-subtabs';subtabs.dataset.peopleSubtabs='';subtabs.setAttribute('role','tablist');
+   subtabs.innerHTML='<button type="button" data-people-subtab="profiles" class="active" aria-selected="true">人物档案与关系演变</button><button type="button" data-people-subtab="threads" aria-selected="false">长期伏笔池</button>';
+   const threadsSlot=documentRef.createElement('div');threadsSlot.dataset.peopleSubpanel='threads';threadsSlot.hidden=true;threadsSlot.innerHTML=longThreadsHTML();
+   const wrap=peopleSection.querySelector('.memo-people-wrap');
+   if(wrap){wrap.dataset.peopleSubpanel='profiles';wrap.before(subtabs);wrap.after(threadsSlot);}
+ }
+ function setMemorySubtab(tab){
+   memorySubtab=['timeline','focus','records'].includes(tab)?tab:'timeline';
+   for(const b of $$('[data-memory-subtab]')){const on=b.dataset.memorySubtab===memorySubtab;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));}
+   for(const p of $$('[data-memory-subpanel]'))p.hidden=p.dataset.memorySubpanel!==memorySubtab;
+   if(currentPage==='memory')painting.request();
+ }
+ function setPeopleSubtab(tab){
+   peopleSubtab=tab==='threads'?'threads':'profiles';
+   for(const b of $$('[data-people-subtab]')){const on=b.dataset.peopleSubtab===peopleSubtab;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));}
+   for(const p of $$('[data-people-subpanel]'))p.hidden=p.dataset.peopleSubpanel!==peopleSubtab;
+   if(currentPage==='people')painting.request();
+ }
+ for(const b of $$('[data-memory-subtab]'))b.addEventListener('click',()=>setMemorySubtab(b.dataset.memorySubtab));
+ for(const b of $$('[data-people-subtab]'))b.addEventListener('click',()=>setPeopleSubtab(b.dataset.peopleSubtab));
+ $('[data-home-open-focus]')?.addEventListener('click',()=>{setPage('memory');setMemorySubtab('focus');});
+ $('[data-home-open-timeline]')?.addEventListener('click',()=>{setPage('memory');setMemorySubtab('timeline');});
+ $('[data-home-open-threads]')?.addEventListener('click',()=>{setPage('people');setPeopleSubtab('threads');});
+ const modelRequests=new Map(),dirtyApi=new Set();let autoStartDirty=false,autoScope=null,personEditor=null,knowledgeView=null;let runtimeLogPage='';let management=null,customManagement=null,logView=null,dictionaryView=null,recallView=null,mergeView=null,focusArchiveView=null,timelineView=null,longThreadsView=null;let presetView=null,journalView=null,memoryRetrospectiveView=null,taskMonitorView=null;let floating=null,lastFeedbackId=null,noticeText='就绪',noticeLevel='info';
  function feedback(text,level='info',toast=false){noticeText=text;noticeLevel=level;floating?.setNotice(text,level);if(toast)host.toastr?.[['success','error','warning','info'].includes(level)?level:'info']?.(text,UI_PRODUCT_LABEL,{escapeHtml:true});}
  function resetModels(kind){const pending=modelRequests.get(kind);pending?.abort();modelRequests.delete(kind);if(pending)feedback('模型列表请求已取消，请按当前配置重新拉取。');const list=$(`[data-model-list="${kind}"]`);if(list){list.innerHTML='<option value="">先拉取模型列表，也可以在下方直接输入</option>';list.disabled=true;}const b=$(`[data-action="models-${kind}"]`);if(b){b.disabled=false;b.textContent='拉取模型列表';}if($(`[data-model-status="${kind}"]`))$(`[data-model-status="${kind}"]`).textContent='';floating?.setBusy(Boolean(app?.state.busy)||modelRequests.size>0);}
  function resetAllModels(){for(const kind of Object.keys(API_INFO))resetModels(kind);}
- function syncInherited(){for(const kind of ['assistant','supplement']){const follow=$(`[data-setting="${kind}FollowSummary"]`)?.checked;if($(`[data-api-fields="${kind}"]`))$(`[data-api-fields="${kind}"]`).hidden=kind==='assistant'&&follow;if(kind==='supplement'){const connection=$('[data-api-connection="supplement"]');if(connection)connection.hidden=follow;const advanced=$('[data-api-card="supplement"] .memo-advanced');if(advanced)advanced.hidden=follow;}const notice=$(`[data-inherited="${kind}"]`);if(notice){const model=$('[data-setting="providerModel"]')?.value||'请先设置总结模型';notice.textContent=follow?(kind==='supplement'?'共用总结地址和 Key；模型以下方选择为准。':`正在沿用：${model}`):'';}}const follow=$('[data-setting="knowledgeFollowAssistant"]')?.checked;$('[data-api-fields="knowledge"]').hidden=Boolean(follow);const model=$('[data-setting="assistantFollowSummary"]')?.checked?$('[data-setting="providerModel"]')?.value:$('[data-setting="assistantModel"]')?.value;$('[data-inherited="knowledge"]').textContent=follow?`沿用配置助手：${model||'请先配置总结或助手 API'}。可关闭此项单独配置。`:'';paintApiConnectionSummaries(panel,app?readViewState(app):{});for(const kind of ['summary','dynamicPersona','embedding','rerank']){const n=$('[data-api-tab-model="'+kind+'"]');if(n)n.textContent=$('[data-api-summary="'+kind+'"]')?.textContent??'未配置';}}
+ function syncInherited(){for(const kind of ['focusSummary','assistant','supplement']){const follow=$(`[data-setting="${kind}FollowSummary"]`)?.checked;if($(`[data-api-fields="${kind}"]`))$(`[data-api-fields="${kind}"]`).hidden=kind==='assistant'&&follow;if(kind==='supplement'||kind==='focusSummary'){const connection=$(`[data-api-connection="${kind}"]`);if(connection)connection.hidden=Boolean(follow);const advanced=$(`[data-api-card="${kind}"] .memo-advanced:not([data-api-internals])`);if(advanced&&kind==='supplement')advanced.hidden=Boolean(follow);}const notice=$(`[data-inherited="${kind}"]`);if(notice){const model=$('[data-setting="providerModel"]')?.value||'请先设置日常总结模型';notice.textContent=follow?(kind==='focusSummary'?'共用日常总结地址与 Key；下方可留空沿用总结模型，或关闭开关单独配置最强精记模型。':kind==='supplement'?'共用总结地址和 Key；模型以下方选择为准。':`正在沿用：${model}`):'';}}const follow=$('[data-setting="knowledgeFollowAssistant"]')?.checked;$('[data-api-fields="knowledge"]').hidden=Boolean(follow);const model=$('[data-setting="assistantFollowSummary"]')?.checked?$('[data-setting="providerModel"]')?.value:$('[data-setting="assistantModel"]')?.value;$('[data-inherited="knowledge"]').textContent=follow?`沿用配置助手：${model||'请先配置总结或助手 API'}。可关闭此项单独配置。`:'';paintApiConnectionSummaries(panel,app?readViewState(app):{});for(const kind of ['summary','focusSummary','dynamicPersona','embedding','rerank']){const n=$('[data-api-tab-model="'+kind+'"]');if(n)n.textContent=$('[data-api-summary="'+kind+'"]')?.textContent??'未配置';}}
  let cardStamp='',memoryCurrentPage=1,memoryFilter='',memoryScope='',qualityView=null,dynamicPersonaView=null,personaNotice='',peopleView=null,extractionView=null;
  /** 保存范围 / 最近修改：数据全部来自已保存的记忆，不算预测。
   * 「上次成功时间」只显示真实记录到的时刻，读不到就不显示那一行。 */
@@ -461,7 +505,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
     if(!$('[data-category]').value||$('[data-category]').value==='none')$('[data-category]').value='all';
     const scope=JSON.stringify(snapshot.core?.scope);if(scope!==memoryScope){memoryScope=scope;memoryCurrentPage=1;}
     const filter=JSON.stringify([$('[data-search]')?.value,$('[data-category]')?.value,$('[data-memory-size]').value]);if(filter!==memoryFilter){memoryFilter=filter;memoryCurrentPage=1;}
-    const stamp=JSON.stringify([snapshot.cardRevision??snapshot.cards,snapshot.settings,filter,memoryCurrentPage]);
+    const stamp=`${snapshot.cardRevision??0}|${snapshot.settings?.timeProtection}|${snapshot.settings?.dialogueEnabled}|${snapshot.settings?.journalEnabled}|${filter}|${memoryCurrentPage}`;
     if(stamp===cardStamp)return;cardStamp=stamp;
    const q=($('[data-search]')?.value??'').trim(),category=$('[data-category]')?.value??'all',opened=new Set($$('[data-memory-detail][open]').map(n=>n.dataset.memoryDetail));
    const paging=memoryPage(snapshot.cards,{q,category,page:memoryCurrentPage,pageSize:Number($('[data-memory-size]').value)});memoryCurrentPage=paging.page;
@@ -520,8 +564,10 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
     }
     if(currentPage==='home')paintPhoneHome(panel,s);
     const memory=currentPage==='memory';
-    if(memory)paintCards();
-    if(memory||homeTasks||currentPage==='settings')management?.paint(s,{memory,batches:homeTasks||currentPage==='settings'});
+    if(memory&&memorySubtab==='timeline')timelineView?.paint(s);
+    if(memory&&memorySubtab==='focus')focusArchiveView?.paint(s);
+    if(memory&&memorySubtab==='records')paintCards();
+    if((memory&&memorySubtab==='records')||homeTasks||currentPage==='settings')management?.paint(s,{memory:memory&&memorySubtab==='records',batches:homeTasks||currentPage==='settings'});
     if(currentPage==='settings'){
       const removal=s.dynamicPersona?.batchRemoval,archived=Boolean(removal),busy=Boolean(s.dynamicPersona?.busy);
       $('[data-persona-recovery-status]').textContent=removal?.reason==='source_changed'?`原文校验发现变化，已撤下 ${removal.startIndex}–${removal.endIndex} 楼；归档保留，恢复时会重新核对原文。`:archived?'有上次撤下的人物批次归档；恢复前会核对原文和当前档案。':'没有可恢复的人物批次归档。';
@@ -546,16 +592,23 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
     if(currentPage==='recall'&&recallManager.open&&$('[data-recall-module="dictionary"]').open){dictionaryView?.paint(s);recallView?.paint(s);$('[data-memory-dictionary-count]').textContent=`${(s.dictionary?.entries??[]).filter(entry=>!entry.deleted).length} 个词条`;}
     else if(memory)$('[data-memory-dictionary-count]').textContent='名称、别称与检索词';
     if(currentPage==='merge')mergeView?.paint(s);
-    if(currentPage==='people')peopleView?.paint(s);
+    if(currentPage==='people'){
+      if(peopleSubtab==='threads')longThreadsView?.paint(s);
+      else peopleView?.paint(s);
+    }
+    if(currentPage==='modules'&&diyOwner.open)customManagement?.paint(s);
     if(currentPage==='modules'&&tagOwner.open)extractionView?.paint(s);
     if(RECALL_PAGES.includes(currentPage))recallView?.paint(s);
-    if(memory){
+    if(memory&&memorySubtab==='records'){
    qualityView?.paint(s);
     }
     if(updateConfiguration&&$('[data-auto-progress]')&&s.automatic){$('[data-auto-progress]').textContent=autoSummaryText(s.automatic);const scope=JSON.stringify(s.core?.scope);if(autoScope!==scope){autoScope=scope;autoStartDirty=false;}if(!autoStartDirty)$('[data-auto-start]').value=s.automatic.startFloor;}
    if($('[data-setting="autoSummaryEnabled"]'))$('[data-setting="autoSummaryEnabled"]').checked=s.settings.autoSummaryEnabled;
-    if(currentPage==='api')paintApiConnectionSummaries(panel,s);
-    if(currentPage==='api')for(const f of $$('[data-key]')){const kind=f.getAttribute('data-key');f.placeholder=s.credentialPresent?.[kind]?'已保存 / 已填入；输入新 Key 可替换':'无需认证的服务可以留空';const status=$(`[data-key-status="${kind}"]`);if(status)status.textContent=s.credentialErrors?.[kind]??(s.credentialDirty?.[kind]?'新输入的 Key 尚未保存。':s.credentialSaved?.[kind]?(s.credentialPresent?.[kind]?'Key 已保存，重启后自动使用。':'已保存的 Key 属于其他地址；请重新输入本地址的 Key。'):(s.credentialPresent?.[kind]?'Key 尚未保存，点击本模型的保存按钮。':'尚未保存 Key；无需认证的服务可以留空。'));}
+    if(currentPage==='api'||(currentPage==='modules'&&apiOwner.open)){
+      paintApiConnectionSummaries(panel,s);
+      for(const kind of ['summary','focusSummary','dynamicPersona','embedding','rerank']){const n=$('[data-api-tab-model="'+kind+'"]');if(n)n.textContent=$('[data-api-summary="'+kind+'"]')?.textContent??'未配置';}
+      for(const f of $$('[data-key]')){const kind=f.getAttribute('data-key');f.placeholder=s.credentialPresent?.[kind]?'已保存 / 已填入；输入新 Key 可替换':'无需认证的服务可以留空';const status=$(`[data-key-status="${kind}"]`);if(status)status.textContent=s.credentialErrors?.[kind]??(s.credentialDirty?.[kind]?'新输入的 Key 尚未保存。':s.credentialSaved?.[kind]?(s.credentialPresent?.[kind]?'Key 已保存，重启后自动使用。':'已保存的 Key 属于其他地址；请重新输入本地址的 Key。'):(s.credentialPresent?.[kind]?'Key 尚未保存，点击本模型的保存按钮。':'尚未保存 Key；无需认证的服务可以留空。'));}
+    }
     if(currentPage==='assistant'){
     if($('[data-model]'))$('[data-model]').textContent=s.settings.assistantFollowSummary?s.settings.providerModel:s.settings.assistantModel;
    if($('[data-history]'))$('[data-history]').innerHTML=s.history.map(m=>`<article class="memo-message ${m.role==='user'?'is-user':''}"><strong>${m.role==='user'?'你':'配置助手'}</strong><div>${esc(m.content)}</div></article>`).join('')||'<p class="memo-empty">描述你的想法，助手会生成可应用的方案。</p>';
@@ -575,7 +628,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
   dynamicPersonaView=mountDynamicPersona({panel,app,run,host:uiHost});
  function fill({apiOnly=false}={}){const s=readViewState(app);for(const f of $$('[data-setting]')){const key=f.getAttribute('data-setting');if(dirtyApi.has(key))continue;if(f.type==='checkbox')f.checked=Boolean(s.settings[key]);else f.value=s.settings[key]??'';}if(!apiOnly){if($('[data-input]'))$('[data-input]').value=s.draft??'';if($('[data-count]'))$('[data-count]').value=s.settings.messageCount;if($('[data-batch-size]'))$('[data-batch-size]').value=s.settings.summaryBatchSize;const select=$('[data-conversation]');if(select){select.innerHTML=s.conversations.map(c=>`<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('')||'<option value="main">配置对话</option>';select.value=s.conversationId;}}syncInherited();syncSummaryRange();syncRecallSwitches(s.settings);}
  function collect(root=panel){const patch={};for(const f of root.querySelectorAll('[data-setting]')){const k=f.getAttribute('data-setting'),d=PRODUCT_SETTING_REGISTRY[k];if(['number','integer'].includes(d.type)&&f.value.trim()==='')throw new Error(`${d.label}不能为空`);patch[k]=d.type==='boolean'?f.checked:['number','integer'].includes(d.type)?Number(f.value):f.value;}return patch;}
- function apiPatch(kind,forRequest=false){const patch=Object.fromEntries(Object.entries(collect($(`[data-api-card="${kind}"]`))).filter(([key])=>PRODUCT_API_SETTING_KEYS.includes(key)&&!apiBudgetKeys[kind]?.includes(key)));if(forRequest&&kind==='knowledge'&&patch.knowledgeFollowAssistant)Object.assign(patch,apiPatch('assistant',true));if(forRequest&&['assistant','supplement'].includes(kind)&&patch[`${kind}FollowSummary`])Object.assign(patch,collect($('[data-api-card="summary"]')));return patch;}
+ function apiPatch(kind,forRequest=false){const patch=Object.fromEntries(Object.entries(collect($(`[data-api-card="${kind}"]`))).filter(([key])=>PRODUCT_API_SETTING_KEYS.includes(key)&&!apiBudgetKeys[kind]?.includes(key)));if(forRequest&&kind==='knowledge'&&patch.knowledgeFollowAssistant)Object.assign(patch,apiPatch('assistant',true));if(forRequest&&['focusSummary','assistant','supplement'].includes(kind)&&patch[`${kind}FollowSummary`])Object.assign(patch,collect($('[data-api-card="summary"]')));return patch;}
  async function loadModels(kind){
    resetModels(kind);const request=new AbortController();modelRequests.set(kind,request);
    const status=$(`[data-model-status="${kind}"]`),fetchButton=$(`[data-action="models-${kind}"]`),title=API_INFO[kind].title;
@@ -588,13 +641,15 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
    finally{if(modelRequests.get(kind)===request){modelRequests.delete(kind);fetchButton.disabled=false;fetchButton.textContent='拉取模型列表';floating?.setBusy(Boolean(readViewState(app).busy)||modelRequests.size>0);}}
  }
  async function run(fn,{name='',action=name,button:control}={}){
-const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'}连接测试`:name.startsWith('save-')?'保存设置':({'dynamic-persona':'动态人设操作','journal-write':'更新角色记录','custom-save-module':'保存区块','custom-save-module-value':'保存记录','custom-read-mvu':'读取 MVU','custom-import-modules':'导入区块',deletePerson:'删除人物',deleteRecord:'删除记录',open:'启用自动任务',assistant:'配置助手',beginner:'规则配置',summarize:'总结','focus-summary':'总结','parallel-summary':'并行补总结',analyze:'分析资料',vectors:'建立向量索引',import:'导入文件',remember:'保存记事'})[name];
-   const isSummary=['summarize','focus-summary','parallel-summary'].includes(name),isModels=name.startsWith('models-'),before=lastFeedbackId;
+const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'}连接测试`:name.startsWith('save-')?'保存设置':({'dynamic-persona':'动态人设操作','journal-write':'更新角色记录','custom-save-module':'保存区块','custom-save-module-value':'保存记录','custom-read-mvu':'读取 MVU','custom-import-modules':'导入区块','focus-run':'重点精记','focus-save':'保存重点精记','focus-pin':'更新置顶','focus-delete':'删除重点精记','thread-status':'更新伏笔状态','load-api-preset':'切换连接预设','save-api-preset':'保存连接预设',deletePerson:'删除人物',deleteRecord:'删除记录',open:'启用自动任务',assistant:'配置助手',beginner:'规则配置',summarize:'总结','focus-summary':'总结','parallel-summary':'并行补总结',analyze:'分析资料',vectors:'建立向量索引',import:'导入文件',remember:'保存记事'})[name];
+   const isSummary=['summarize','focus-summary','focus-run','parallel-summary'].includes(name),isModels=name.startsWith('models-'),before=lastFeedbackId;
    if(control?.matches?.('[data-action="focus-summary"],[data-action="parallel-summary"]'))control=null;
-   const oldLabel=control?.textContent;if(label){feedback(`${label}中…`,'running');if(control){control.disabled=true;control.textContent=`${label}中…`;}}
+   const oldLabel=control?.textContent;
+   if(control){control.setAttribute?.('aria-busy','true');control.disabled=true;}
+   if(label){feedback(`${label}中…`,'running');if(control)control.textContent=`${label}中…`;}
    try{const result=await fn();painting.request();if(name.startsWith('test-')&&result?.message)feedback(`${API_INFO[name.slice(5)]?.title??'模型'}：${result.message}`,result.level??'info',true);else if(name==='vectors'&&result?.message)feedback(result.message,result.pending?'warning':'success',true);else if(result?.message&&result?.level&&!isSummary)feedback(result.message,result.level,true);else if(name==='dynamic-persona')feedback(result?.message??'操作已处理；状态与进度见本页动态人设卡。','info');else if(name==='extraction')feedback('正文提取操作完成；预览和保存状态见当前页面。','success');else if(label&&!isSummary&&!isModels)feedback(`${label}完成`,'success',true);}
    catch(e){void app.reportError?.(e,{stage:'ui',...(Object.hasOwn(DIAGNOSTIC_ACTIONS,action)?{action}:{})});const text=`${label??'操作'}未完成：${failureText(e)}`;if($('[data-status]'))$('[data-status]').textContent=text;if(!isSummary||before===lastFeedbackId)feedback(text,['CANCELED','CHAT_CHANGED','SOURCE_INVALIDATED'].includes(e?.code)?'info':'error',!['CANCELED','CHAT_CHANGED','SOURCE_INVALIDATED'].includes(e?.code));}
-   finally{if(control&&label){control.disabled=false;control.textContent=oldLabel;}painting.request();floating?.setBusy(Boolean(readViewState(app).busy)||modelRequests.size>0);}
+   finally{if(control){control.removeAttribute?.('aria-busy');control.disabled=false;if(label&&oldLabel!==undefined)control.textContent=oldLabel;}painting.request();floating?.setBusy(Boolean(readViewState(app).busy)||modelRequests.size>0);}
  }
  function selectedSummary(withFocus=true){return summarySelection({mode:$('[data-range-mode]').value,count:$('[data-count]').value,startIndex:$('[data-start]').value,endIndex:$('[data-end]').value,batchSize:$('[data-batch-size]').value,focus:withFocus?$('[data-focus]').value:''});}
  function syncSummaryRange(){
@@ -751,6 +806,7 @@ const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'
  actions['recommended-memory']=async()=>{if(!await uiHost.confirm?.('将总结与召回参数设为推荐值（5楼一批、回复8192）。不改 API、Key、记录偏好和自动运行开关。确认应用？'))return;await app.saveSettings(RECOMMENDED_MEMORY_SETTINGS);for(const k of Object.keys(RECOMMENDED_MEMORY_SETTINGS))dirtyApi.delete(k);fill();};
  actions['save-recall-preset']=async()=>{const count=Number($('[data-recall-level]').value),patch={dictionaryEnabled:true,tagRecallEnabled:true,distributedEnabled:true,distributedStrategy:'broadcast',retrievalCandidateLimit:count,rerankMaxCandidates:count};await app.saveSettings(patch);for(const key of Object.keys(patch))dirtyApi.delete(key);fill();};
  async function savePatch(patch,save=()=>app.saveSettings(patch)){await save();for(const [key,value]of Object.entries(patch)){const f=$(`[data-setting="${key}"]`);if(f&&(f.type==='checkbox'?f.checked===value:f.value===String(value)))dirtyApi.delete(key);}}
+ actions['save-memo2-settings']=()=>savePatch(collect($('[data-memo2-settings-form]')));
  actions['save-settings']=async()=>{if(currentPage==='api'){for(const kind of Object.keys(API_INFO))await saveApiCard(kind);await savePatch(collect($('[data-view="api"]')));}else await savePatch(collect(currentPage==='modules'?$('[data-record-panel="compose"]'):$(`[data-view="${currentPage}"]`)));};
  actions['save-persona-compat']=()=>savePatch({dynamicPersonaJsonMode:Boolean($('[data-setting="dynamicPersonaJsonMode"]')?.checked)});
  async function saveApiCard(kind){const budgetRoot=$('[data-api-budgets="'+kind+'"]');if(budgetRoot)await savePatch(collect(budgetRoot));const input=$(`[data-key="${kind}"]`),value=input.value,patch=apiPatch(kind);if(value)app.setKey(kind,value,patch[`${API_INFO[kind].prefix}Endpoint`]);await savePatch(patch,()=>app.saveApi(kind,patch,{keyValue:value}));if(input.value===value)input.value='';}
@@ -871,10 +927,10 @@ const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'
  panel.addEventListener('click',e=>{const b=e.target.closest?.('[data-api-jump]');if(b){setPage('api');const card=$(`[data-api-card="${b.dataset.apiJump}"]`);for(let node=card;node&&node!==panel;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;card?.scrollIntoView({block:'start'});}});
  // A person-owned record has no tile on this page. Another page can still hand
  // one over to this single editor instead of growing a second editor elsewhere.
- const openMemoryRecord=id=>{const card=readViewState(app).cards.find(c=>c.id===id);if(!card)return false;management?.selectCategory?.(card.category);management?.edit?.(id);return true;};
- for(const f of $$('[data-key]'))f.addEventListener?.('input',()=>{const kind=f.getAttribute('data-key');app.setKey(kind,f.value,$(`[data-setting="${API_INFO[kind].prefix}Endpoint"]`)?.value);resetModels(kind);if(kind==='summary'){resetModels('assistant');resetModels('supplement');}if(['summary','assistant'].includes(kind))resetModels('knowledge');});
+ const openMemoryRecord=id=>{const card=readViewState(app).cards.find(c=>c.id===id);if(!card)return false;setMemorySubtab('records');management?.selectCategory?.(card.category);management?.edit?.(id);return true;};
+ for(const f of $$('[data-key]'))f.addEventListener?.('input',()=>{const kind=f.getAttribute('data-key');app.setKey(kind,f.value,$(`[data-setting="${API_INFO[kind].prefix}Endpoint"]`)?.value);resetModels(kind);if(kind==='summary'){resetModels('focusSummary');resetModels('assistant');resetModels('supplement');}if(['summary','assistant'].includes(kind))resetModels('knowledge');});
  for(const [kind,{prefix}]of Object.entries(API_INFO)){
-   for(const f of $$(`[data-api-card="${kind}"] [data-setting], [data-models-url="${kind}"]`))f.addEventListener('input',()=>{if(f.getAttribute('data-setting')!==`${prefix}Model`)resetModels(kind);if(kind==='summary'){resetModels('assistant');resetModels('supplement');}if(['summary','assistant'].includes(kind))resetModels('knowledge');syncInherited();});
+   for(const f of $$(`[data-api-card="${kind}"] [data-setting], [data-models-url="${kind}"]`))f.addEventListener('input',()=>{if(f.getAttribute('data-setting')!==`${prefix}Model`)resetModels(kind);if(kind==='summary'){resetModels('focusSummary');resetModels('assistant');resetModels('supplement');}if(['summary','assistant'].includes(kind))resetModels('knowledge');syncInherited();});
    $(`[data-model-list="${kind}"]`)?.addEventListener('change',e=>{if(e.target.value){$(`[data-setting="${prefix}Model"]`).value=e.target.value;dirtyApi.add(`${prefix}Model`);}syncInherited();});
  }
  for(const f of $$('[data-setting]'))f.addEventListener?.('input',()=>{dirtyApi.add(f.dataset.setting);});
@@ -884,7 +940,10 @@ for(const [selector,delta]of [['[data-memory-prev]',-1],['[data-memory-next]',1]
 $('[data-memory-page]')?.addEventListener('change',()=>{memoryCurrentPage=Math.max(1,Math.floor(Number($('[data-memory-page]').value)||1));painting.flush();});
  let timer;$('[data-input]')?.addEventListener?.('input',()=>{clearTimeout(timer);const value=$('[data-input]').value,context=app.draftContext;timer=setTimeout(()=>run(()=>app.setDraft(value,context)),350);});
  // Populate the real form at mount, before any explicit chat binding or request.
- mountSummaryApiPresets({panel,app,run,readPatch:()=>{const fields=collect(panel);return Object.fromEntries(SUMMARY_API_PRESET_KEYS.filter(k=>Object.hasOwn(fields,k)).map(k=>[k,fields[k]]));},onLoaded:()=>{for(const k of SUMMARY_API_PRESET_KEYS)dirtyApi.delete(k);$('[data-key="summary"]').value='';for(const kind of ['summary','assistant','supplement','knowledge'])resetModels(kind);fill({apiOnly:true});}});
+ mountSummaryApiPresets({panel,app,run,readPatch:()=>{const fields=collect(panel);return Object.fromEntries(SUMMARY_API_PRESET_KEYS.filter(k=>Object.hasOwn(fields,k)).map(k=>[k,fields[k]]));},onLoaded:()=>{for(const k of SUMMARY_API_PRESET_KEYS)dirtyApi.delete(k);$('[data-key="summary"]').value='';for(const kind of ['summary','focusSummary','assistant','supplement','knowledge'])resetModels(kind);fill({apiOnly:true});},onLoadedFocus:()=>{for(const k of ['focusSummaryFollowSummary','focusSummaryEndpoint','focusSummaryModel','focusSummaryEndpointMode','focusSummaryAuthMode'])dirtyApi.delete(k);if($('[data-key="focusSummary"]'))$('[data-key="focusSummary"]').value='';resetModels('focusSummary');fill({apiOnly:true});}});
+ focusArchiveView=mountFocusArchive({panel,app,run,host:uiHost,onOpenApi:kind=>{setPage('api');const tab=$(`[data-api-tab="${kind}"]`);if(tab&&tab.getAttribute('aria-expanded')!=='true')tab.click();}});
+ timelineView=mountMemo2Timeline({panel});
+ longThreadsView=mountLongThreads({panel,app,run});
  presetView=mountSummaryPresets({panel,app,run,host:uiHost,download});mergeView=mountMergeManagement({panel,app,run,host:uiHost});recallView=mountRecallView({panel,app,run,setPage,host:uiHost,download});logView=mountRuntimeLog({panel,app,run,host:uiHost,download});management=mountMemoryManagement({panel,app,run,host:uiHost});
  // Dictionary now belongs to memory reading. Legacy route callers still use
  // setPage('dictionary'), while ordinary recall/summary navigation stays small.
@@ -901,7 +960,7 @@ $('[data-memory-page]')?.addEventListener('change',()=>{memoryCurrentPage=Math.m
  personEditor=mountPersonEditor({panel,app,run});
  journalView=mountCharacterJournal({panel,app,run,host:uiHost});
  peopleView=mountPeopleView({panel,app,run,host:uiHost,setPage:page=>{setPage(page);if(page==='dynamic-persona')$('[data-persona-controls]').open=true;},onSelect:({name,profileId,kind})=>{
-   if(kind==='facts'){$('[data-search]').value=name;$('[data-category]').value='entityFactChanges';cardStamp='';setPage('memory');return;}
+   if(kind==='facts'){$('[data-search]').value=name;$('[data-category]').value='entityFactChanges';cardStamp='';setPage('memory');setMemorySubtab('records');return;}
    if(kind==='dynamic-persona'){setPage(profileId?'persona-profiles':'dynamic-persona');dynamicPersonaView.focus?.(profileId??name);return;}
    setPage(kind);journalView.selectPerson?.(kind,name);
  }});

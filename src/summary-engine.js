@@ -31,6 +31,9 @@ import {recoverModuleJsonRows} from './summary-json-recovery.js';
 import {discardInvalidDetailRows,discardInvalidFloorEventLinks,withSummaryRowIsolation,admitFloorSourceRows} from './summary-row-isolation.js';
 import {summaryKnowledgeSources,SUMMARY_KNOWLEDGE_EVIDENCE_RULE} from './summary-knowledge-evidence.js';
 import {NARRATIVE_READING_RULE,narrativeCounters,assertNarrativeReadingContent,isNarrativeRegexConfig} from './narrative-reading.js';
+import { parseMemo2Yaml } from './memo2-yaml.js';
+import { memo2ToDraftBundle } from './memo2-schema.js';
+import { MEMO2_SUMMARY_SYSTEM_PROMPT, stripNonStoryRpgBlocks, buildSummaryStateSnapshot } from './memo2-summary.js';
 
 function responseStatus(response) {
   return Number(response?.status ?? response?.statusCode ?? 200);
@@ -195,7 +198,7 @@ function summarySizeDetails(payload){
   };
 }
 
-function modelInvoker(model,{armor=null,preferBuffered=false,preferStreaming=false}={}) {
+function modelInvoker(model,{armor=null,preferBuffered=false,preferStreaming=false,memo2Enabled=false}={}) {
   if (typeof model === 'function') return model;
   if (typeof model?.summarize === 'function') return model.summarize.bind(model);
   if (typeof model?.generate === 'function') return model.generate.bind(model);
@@ -205,6 +208,28 @@ function modelInvoker(model,{armor=null,preferBuffered=false,preferStreaming=fal
     // serialized payload before invoking an adapter.  The adapter receives no
     // second, independently estimated request.
     invoke.providerPayload = (request) => {
+      if(memo2Enabled && request.kind==='ShiyiSummaryRequest' && !request.summaryStage && request.memo2Payload){
+        let payload={
+          model: model.profile?.model,
+          ...summaryReasoningOptions(model.profile),
+          ...(preferStreaming?{stream:true}:preferBuffered?{stream:false}:summaryTransportOptions(model.profile)),
+          ...(Number.isSafeInteger(request?.effectiveMaxTokens) && request.effectiveMaxTokens > 0
+            ? { max_tokens: request.effectiveMaxTokens }
+            : model.profile?.maxTokens > 0 ? { max_tokens: model.profile.maxTokens } : {}),
+          messages: [
+            { role: 'system', content: request.memo2Payload.system },
+            { role: 'user', content: request.memo2Payload.user },
+          ],
+        };
+        const unarmoredChars=payload.messages.reduce((n,m)=>n+m.content.length,0);
+        const unarmoredSystemChars=payload.messages.filter(m=>m.role==='system').reduce((n,m)=>n+m.content.length,0);
+        payload=applySummaryArmor(payload,armor);
+        Object.defineProperty(payload,'_armorInputChars',{value:payload.messages.reduce((n,m)=>n+m.content.length,0)-unarmoredChars});
+        Object.defineProperty(payload,'_armorSystemChars',{value:payload.messages.filter(m=>m.role==='system').reduce((n,m)=>n+m.content.length,0)-unarmoredSystemChars});
+        Object.defineProperty(payload,'_outputContract',{value:{format:'memo2-yaml-v2'}});
+        Object.defineProperty(payload,'_sourceInputUnits',{value:estimateUnits(request.memo2Payload.sourceText ?? '')});
+        return payload;
+      }
       const envelope=modelEnvelope(request);
       const baseSystem=request.kind==='ShiyiSummaryRequest'&&!request.summaryStage ? (summaryPresetFromRules(request.extractionContext?.rules)?`${PRESET_TRANSPORT_GUARD}\n${summaryPresetFromRules(request.extractionContext.rules).instructions}`:moduleSummaryInstructions) : request.instructions;
       const systemContent=(request.kind==='ShiyiSummaryRequest'&&!request.summaryStage?compactSummarySystem(baseSystem,PRESET_TRANSPORT_GUARD):baseSystem)+(request.formatRecovery===true?'\n\n'+FORMAT_RECOVERY_RULE:'');
@@ -432,9 +457,13 @@ function compactRecoveryContext(request, targetUnits, providerPayload) {
 
 /** P1 one-request-per-segment orchestration with atomic bundle commits. */
 export class SummaryEngine {
-  constructor({ model, supplementModel=null, staged=false, verified=false, isolateIds=false, packRequests=false, repository, maxInputUnits = 12000, maxSourceUnits = null, requestSafetyUnits = null, outputReserveUnits = null, maxRelevantRecords = 64, requireFloorSummaries = false, stageCrossBatchMerges = false, recoveryEnabled=false, summaryArmor=null, preferBuffered=false, preferStreaming=false, now = () => Date.now() } = {}) {
+  constructor({ model, supplementModel=null, staged=false, verified=false, memo2Enabled=false, autoStripRpgBlocks=true, customModules=[], excludedTags='', isolateIds=false, packRequests=false, repository, maxInputUnits = 12000, maxSourceUnits = null, requestSafetyUnits = null, outputReserveUnits = null, maxRelevantRecords = 64, requireFloorSummaries = false, stageCrossBatchMerges = false, recoveryEnabled=false, summaryArmor=null, preferBuffered=false, preferStreaming=false, now = () => Date.now() } = {}) {
     this.summaryArmor=normalizeSummaryArmor(summaryArmor);
-    this.model = modelInvoker(model,{armor:this.summaryArmor,preferBuffered,preferStreaming});
+    this.memo2Enabled = Boolean(memo2Enabled) && !staged && !verified;
+    this.autoStripRpgBlocks = autoStripRpgBlocks !== false;
+    this.customModules = Array.isArray(customModules) ? customModules : [];
+    this.excludedTags = String(excludedTags ?? '').split(/[,，\s]+/).map(s=>s.trim()).filter(Boolean);
+    this.model = modelInvoker(model,{armor:this.summaryArmor,preferBuffered,preferStreaming,memo2Enabled:this.memo2Enabled});
     this.supplementModel = supplementModel ? modelInvoker(supplementModel,{armor:this.summaryArmor,preferBuffered,preferStreaming}) : this.model;
     this.parseResponseEvidence=(raw,options)=>parseWithResponseEvidence(raw,{...options,secrets:[model?.profile?.apiKey,supplementModel?.profile?.apiKey]});
     this.verified = verified;
@@ -485,8 +514,13 @@ export class SummaryEngine {
     const outputContract = clone(SUMMARY_OUTPUT_CONTRACT);
     const wireSourceMessages = summarySources(child.sourceMessages);
     const wireBridgeMessages = summarySources(bridgeMessages);
-    const visibleSources = readingConfig ? summaryKnowledgeSources(wireSourceMessages, readingConfig) : wireSourceMessages;
-    const visibleBridge = readingConfig ? summaryKnowledgeSources(wireBridgeMessages, readingConfig) : wireBridgeMessages;
+    let visibleSources = readingConfig ? summaryKnowledgeSources(wireSourceMessages, readingConfig) : wireSourceMessages;
+    let visibleBridge = readingConfig ? summaryKnowledgeSources(wireBridgeMessages, readingConfig) : wireBridgeMessages;
+    if (this.memo2Enabled && this.autoStripRpgBlocks && !readingConfig) {
+      const cleanMsg = m => ({ ...m, text: stripNonStoryRpgBlocks(m.text, { extraExcludedTags: this.excludedTags }) });
+      visibleSources = visibleSources.map(cleanMsg);
+      visibleBridge = visibleBridge.map(cleanMsg);
+    }
     const sourceUnits = estimateUnits(JSON.stringify(visibleSources));
     const bridgeUnits = estimateUnits(JSON.stringify(visibleBridge));
     const focusRules = { focusSpec: wireFocusSpec, focus: focusForChild.focus, rules: effectiveRules, configVersion: child.configVersion, rulesVersion: child.rulesVersion };
@@ -559,7 +593,35 @@ export class SummaryEngine {
     };
     const request = {
       kind: 'ShiyiSummaryRequest',
-      instructions: writingPreset?`${PRESET_TRANSPORT_GUARD}\n${writingPreset.instructions}\n写作规则采用 rules.summaryPreset.rules；适配器输出结构仍须遵守本次 outputContract。`:makeInstructions(focusForChild, effectiveRules),
+      instructions: this.memo2Enabled
+        ? (writingPreset?.memo2Instructions || MEMO2_SUMMARY_SYSTEM_PROMPT)
+        : (writingPreset?`${PRESET_TRANSPORT_GUARD}\n${writingPreset.instructions}\n写作规则采用 rules.summaryPreset.rules；适配器输出结构仍须遵守本次 outputContract。`:makeInstructions(focusForChild, effectiveRules)),
+      ...(this.memo2Enabled ? {
+        memo2Payload: (() => {
+          const stateSnapshot = currentOnly
+            ? '本次为独立本批正文整理，不附带旧状态快照。'
+            : buildSummaryStateSnapshot(context.authoritativeRecords ?? {}, visibleSources, this.customModules);
+          const customRuleText = typeof effectiveRules === 'string'
+            ? effectiveRules
+            : (typeof effectiveRules?.recordingRules === 'string' ? effectiveRules.recordingRules : '');
+          const sourceText = visibleSources.map(m => {
+            const who = m.speaker || (m.role === 'user' ? '玩家' : '剧情');
+            return `【第${m.index}楼｜${who}】\n${m.text ?? ''}`;
+          }).join('\n\n---\n\n');
+          const system = [
+            writingPreset?.memo2Instructions || MEMO2_SUMMARY_SYSTEM_PROMPT,
+            focusForChild.focus ? `本批关注侧重点：${focusForChild.focus}` : '',
+            customRuleText && !customRuleText.startsWith('保存有来源的事实和细节') ? `补充记录偏好：${customRuleText}` : '',
+          ].filter(Boolean).join('\n\n');
+          const user = [
+            '## 既有状态快照（用于判断长期伏笔进度、关系演变衔接与 DIY 更新）',
+            stateSnapshot,
+            '## 本批待整理剧情正文',
+            sourceText,
+          ].join('\n\n');
+          return { system, user, sourceText };
+        })(),
+      } : {}),
       scope: clone(child.scope),
       operationId: child.operationId,
       parentOperationId: batch.operationId,
@@ -974,7 +1036,31 @@ export class SummaryEngine {
         }
         throwIfAborted(signal);
         phase='response';
-        const parseResponse=answer=>parseEvidence(answer,{allowRowRecovery:true,allowToolTransport:this.summaryArmor.antiTruncation,onMetadata:metadata=>emit('response',{...baseDetails,...metadata,elapsedMs:this.now()-started}),onNormalize:details=>details.skippedRecords?reportSkipped(details):emit('normalize',{...baseDetails,...details},details.duplicateEmptyModules?'warning':'success')});
+        const parseResponse=async answer=>{
+          if(this.memo2Enabled){
+            let text='';
+            if(typeof answer==='string')text=answer;
+            else if(typeof answer?.body==='string')text=answer.body;
+            else if(answer?.choices?.[0]?.message?.content)text=String(answer.choices[0].message.content);
+            else if(answer?.candidates?.[0]?.content?.parts)text=answer.candidates[0].content.parts.map(p=>p?.text??'').join('');
+            else if(typeof answer?.text==='function')text=await answer.text();
+            else if(answer && typeof answer==='object'){
+              if(Array.isArray(answer.events) && (Array.isArray(answer.summaryView) || answer.coverage))return answer;
+              text=JSON.stringify(answer);
+            }
+            const trimmed=text.trim();
+            if(trimmed.startsWith('{')){
+              try{
+                const env=JSON.parse(trimmed);
+                if(typeof env?.choices?.[0]?.message?.content==='string')text=env.choices[0].message.content;
+                else if(Array.isArray(env?.candidates?.[0]?.content?.parts))text=env.candidates[0].content.parts.map(p=>p?.text??'').join('');
+              }catch{/* not JSON envelope */}
+            }
+            const parsedMemo2=parseMemo2Yaml(text);
+            return memo2ToDraftBundle(parsedMemo2,{sourceMessages:child.sourceMessages,bridgeMessages:child.bridgeMessages,customModules:this.customModules});
+          }
+          return parseEvidence(answer,{allowRowRecovery:true,allowToolTransport:this.summaryArmor.antiTruncation,onMetadata:metadata=>emit('response',{...baseDetails,...metadata,elapsedMs:this.now()-started}),onNormalize:details=>details.skippedRecords?reportSkipped(details):emit('normalize',{...baseDetails,...details},details.duplicateEmptyModules?'warning':'success')});
+        };
         let parsed=await parseResponse(raw);
         if(prior?.manualRetryRequired||cachedInvalidTool){
           const patch={manualRetryRequired:false};this.repository.retainPrivateResponse?.(child.scope,child.operationId,patch);
@@ -1083,7 +1169,7 @@ export class SummaryEngine {
           sourceFloorIndices: [...child.sourceMessages,...child.bridgeMessages].map(m=>({sourceId:m.id,fragmentId:m.fragmentId,index:m.index})),
           sourceTexts: [...child.sourceMessages,...child.bridgeMessages].map(m=>({sourceId:m.id,fragmentId:m.fragmentId,text:m.text})),
           readingConfig:child.rules?.narrativeExtraction,
-          requireKnowledgeEvidence:typeof this.model.providerPayload==='function'&&!this.staged&&!this.verified,
+          requireKnowledgeEvidence:typeof this.model.providerPayload==='function'&&!this.staged&&!this.verified&&!this.memo2Enabled,
           sourceRevision: child.sourceRevision,
           configVersion: child.configVersion,
           rulesVersion: child.rulesVersion,
@@ -1106,7 +1192,7 @@ export class SummaryEngine {
           }
           state.partialSummary={savedFloors:present.map(m=>m.index),missingFloors:missing.map(m=>m.index),invalidRows:admitted.skippedFloors};
           emit('records_skipped',{...baseDetails,skippedRecords:0,skippedFloors:admitted.skippedFloors,expected:child.sourceMessages.length,covered:present.length},'warning');
-        }else if(this.requireFloorSummaries){
+        }else if(this.requireFloorSummaries && !this.memo2Enabled){
           phase='floors';
           let details,repairedNow=false;
           try{details=requireIndependentFloorSummaries(bundle,child.sourceMessages);}

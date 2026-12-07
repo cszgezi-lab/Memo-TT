@@ -11,6 +11,7 @@ import { clone, sha256, makeId, stableStringify } from '../utils.js';
 import { editKeepsakePatch } from '../character-journal.js';
 import { normalizeTags } from '../product-dictionary.js';
 import { factSubject, factKey, factValue } from '../product-person-profiles.js';
+import { FOCUS_ARCHIVE_STORE_KEY, normalizeFocusArchive, projectFocusArchiveCards } from '../product-focus-archive.js';
 
 /** memory orchestration. Dependencies are limited by service-contracts.js. */
 export function createMemoryService(appScope) {
@@ -67,11 +68,13 @@ async function refresh({savedOnly=false,recheckSources=false,boundOnly=false,sum
     appScope.state.deletedRecords=[...new Map(all.filter(r=>view.controls?.deletedRecords?.[r.id]).map(r=>[r.id,r])).values()];
     appScope.state.rawRecords=filtered;appScope.state.memoryControls=view.controls??{};
     appScope.state.summaryHold=view.controls?.automation?.summaryHold??null;
-    const [loadedQuality,loadedRetrospective,loadedMerges]=await Promise.all([
+    const [loadedQuality,loadedRetrospective,loadedMerges,loadedFocusArchives]=await Promise.all([
       bound.read(QUALITY_STORE_KEY,{}),
       bound.read(RETROSPECTIVE_STORE_KEY,null),
       bound.read(MERGE_STORE_KEY,{}),
+      bound.read(FOCUS_ARCHIVE_STORE_KEY,[]),
     ]);check();
+    appScope.state.focusArchives=Array.isArray(loadedFocusArchives)?loadedFocusArchives.map(normalizeFocusArchive):[];
     appScope.qualitySaved=loadedQuality;
     appScope.state.records=projectQualityRecords(filtered,appScope.qualitySaved,view.controls,{copyUnchanged:false});
     appScope.state.quality=qualityStatus(filtered,appScope.qualitySaved,view.controls,appScope.state.records);
@@ -94,7 +97,8 @@ async function refresh({savedOnly=false,recheckSources=false,boundOnly=false,sum
       openingCards.set(cardKey,cachedCards??clone(cards));
       if(openingCards.size>2)openingCards.delete(openingCards.keys().next().value);
     }
-    check();appScope.state.cards = projectMergedCards(appScope.modules.cards(cards),appScope.state.records,appScope.mergeDecisions,appScope.state.merges).filter(c=>!appScope.state.hidden.includes(c.id));
+    const focusCards=projectFocusArchiveCards(appScope.state.focusArchives);
+    check();appScope.state.cards = [...focusCards, ...projectMergedCards(appScope.modules.cards(cards),appScope.state.records,appScope.mergeDecisions,appScope.state.merges)].filter(c=>!appScope.state.hidden.includes(c.id));
     await readBatches(view,{check,rows:openingBatchRows});check();
     // Publish a completed view atomically for sends. Pure additions do not
     // invalidate an in-flight recall of the preceding committed snapshot.
@@ -319,5 +323,54 @@ async function saveCharacterKeepsake(input){
 async function hideRecord(id){appScope.assertCurrent();const ids=appScope.state.cards.find(c=>c.id===id)?.mergedIds??[id];appScope.recallBusy++;appScope.recallChanged();try{appScope.state.hidden=await appScope.workspace.update('hidden',list=>[...new Set([...list,...ids])],[]);await refresh();}finally{appScope.recallBusy--;}}
 
 async function restoreHidden(){appScope.assertCurrent();appScope.state.hidden=await appScope.workspace.write('hidden',[]);await refresh();}
-  return Object.freeze({ migrateWorkspace, refresh, syncModulesQuietly, normalizeBatchRanges, readBatches, deleteRecord, deletePerson, deleteRecords, restoreRecord, editRecord, editPersonProfile, saveCharacterKeepsake, hideRecord, restoreHidden });
+async function saveFocusArchive(input){
+    appScope.assertCurrent();
+    const item=normalizeFocusArchive(input);
+    const list=await appScope.workspace.update(FOCUS_ARCHIVE_STORE_KEY,rows=>{
+      const arr=Array.isArray(rows)?rows.map(normalizeFocusArchive):[];
+      const idx=arr.findIndex(x=>x.id===item.id);
+      if(idx>=0)arr[idx]={...arr[idx],...item,updatedAt:Date.now()};
+      else arr.unshift(item);
+      return arr;
+    },[]);
+    appScope.state.focusArchives=list;
+    await refresh();
+    appScope.setMessage(`重点精记已保存：${item.title}`);
+    return item;
+  }
+
+async function editFocusArchive(id,patch={}){
+    appScope.assertCurrent();
+    const existing=(appScope.state.focusArchives??[]).find(x=>x.id===id);
+    if(!existing)throw new Error('找不到这条重点精记');
+    return saveFocusArchive({...existing,...patch,id,createdAt:existing.createdAt,updatedAt:Date.now()});
+  }
+
+async function deleteFocusArchive(id){
+    appScope.assertCurrent();
+    const list=await appScope.workspace.update(FOCUS_ARCHIVE_STORE_KEY,rows=>(Array.isArray(rows)?rows:[]).filter(x=>x.id!==id),[]);
+    appScope.state.focusArchives=list;
+    await refresh();
+    appScope.setMessage('已删除重点精记');
+    return {deleted:id};
+  }
+
+async function togglePinFocusArchive(id){
+    appScope.assertCurrent();
+    const existing=(appScope.state.focusArchives??[]).find(x=>x.id===id);
+    if(!existing)throw new Error('找不到这条重点精记');
+    return saveFocusArchive({...existing,pinned:!existing.pinned,updatedAt:Date.now()});
+  }
+
+async function updateThreadStatus(id,state){
+    appScope.assertCurrent();
+    if(!['accepted','in_progress','completed','canceled'].includes(state))throw new Error('无效的伏笔状态');
+    const card=appScope.state.cards.find(c=>c.id===id&&c.category==='commitmentChanges');
+    if(!card)throw new Error('找不到这条长期伏笔');
+    const existing=await appScope.core.readMemoryView();appScope.assertCurrent();
+    await appScope.core.updateMemoryControls({edits:{[id]:{...existing.controls?.edits?.[id],state,editedAt:new Date().toISOString()}}});
+    await refresh();
+    appScope.setMessage(`伏笔状态已更新为：${({accepted:'进行中',in_progress:'推进中',completed:'已完结',canceled:'已取消'})[state]}`);
+  }
+  return Object.freeze({ migrateWorkspace, refresh, syncModulesQuietly, normalizeBatchRanges, readBatches, deleteRecord, deletePerson, deleteRecords, restoreRecord, editRecord, editPersonProfile, saveCharacterKeepsake, hideRecord, restoreHidden, saveFocusArchive, editFocusArchive, deleteFocusArchive, togglePinFocusArchive, updateThreadStatus });
 }

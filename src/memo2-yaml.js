@@ -1,0 +1,757 @@
+/**
+ * Memo 2.0 tolerant Chinese YAML codec, recall YAML serializer,
+ * and provenance floor-number sanitizer.
+ * Zero external dependencies; designed for LLM output resilience.
+ */
+
+const TOP_SECTION_ALIASES = new Map([
+  ['大总结', 'macroSummary'],
+  ['批次大总结', 'macroSummary'],
+  ['阶段大总结', 'macroSummary'],
+  ['macroSummary', 'macroSummary'],
+  ['batchSummary', 'macroSummary'],
+  ['小总结', 'microSummaries'],
+  ['场景小总结', 'microSummaries'],
+  ['分段小总结', 'microSummaries'],
+  ['microSummaries', 'microSummaries'],
+  ['sceneSummaries', 'microSummaries'],
+  ['关系演变', 'relationshipShifts'],
+  ['人物关系演变', 'relationshipShifts'],
+  ['relationshipShifts', 'relationshipShifts'],
+  ['长期伏笔', 'longThreads'],
+  ['伏笔与约定', 'longThreads'],
+  ['长期线索', 'longThreads'],
+  ['longThreads', 'longThreads'],
+  ['新别称', 'newAliases'],
+  ['别称', 'newAliases'],
+  ['称呼映射', 'newAliases'],
+  ['newAliases', 'newAliases'],
+  ['DIY', 'diyUpdates'],
+  ['diy', 'diyUpdates'],
+  ['自定义字段', 'diyUpdates'],
+  ['diyUpdates', 'diyUpdates'],
+  ['重点精记', 'focusArchive'],
+  ['精记', 'focusArchive'],
+  ['focusArchive', 'focusArchive'],
+]);
+
+const SECTION_FIELD_ALIASES = Object.freeze({
+  macroSummary: new Map([
+    ['时间', 'time'], ['故事时间', 'time'], ['time', 'time'],
+    ['地点', 'location'], ['主要地点', 'location'], ['location', 'location'],
+    ['参与人', 'participants'], ['主要人物', 'participants'], ['参与人物', 'participants'], ['participants', 'participants'],
+    ['概况', 'summary'], ['经过', 'summary'], ['大纲', 'summary'], ['内容', 'summary'], ['summary', 'summary'],
+    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+    ['检索线索', 'searchCues'], ['关键词', 'searchCues'], ['searchCues', 'searchCues'],
+  ]),
+  microSummaries: new Map([
+    ['标题', 'title'], ['事件', 'title'], ['title', 'title'],
+    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+    ['时间', 'time'], ['故事时间', 'time'], ['time', 'time'],
+    ['地点', 'location'], ['location', 'location'],
+    ['参与人', 'participants'], ['参与人物', 'participants'], ['人物', 'participants'], ['participants', 'participants'],
+    ['检索线索', 'searchCues'], ['线索', 'searchCues'], ['标签', 'searchCues'], ['关键词', 'searchCues'], ['searchCues', 'searchCues'],
+    ['经过', 'body'], ['详情', 'body'], ['内容', 'body'], ['概述', 'body'], ['body', 'body'],
+    ['知情', 'knownBy'], ['知情人', 'knownBy'], ['知情者', 'knownBy'], ['knownBy', 'knownBy'],
+    ['信息差', 'infoGap'], ['隐瞒', 'infoGap'], ['隐瞒与偏差', 'infoGap'], ['infoGap', 'infoGap'],
+  ]),
+  relationshipShifts: new Map([
+    ['双方', 'pair'], ['人物', 'pair'], ['关系双方', 'pair'], ['pair', 'pair'],
+    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+    ['时间', 'time'], ['time', 'time'],
+    ['阶段', 'stage'], ['关系阶段', 'stage'], ['当前阶段', 'stage'], ['stage', 'stage'],
+    ['变化', 'change'], ['演变', 'change'], ['说明', 'change'], ['原因', 'change'], ['change', 'change'],
+    ['知情', 'knownBy'], ['知情人', 'knownBy'], ['knownBy', 'knownBy'],
+  ]),
+  longThreads: new Map([
+    ['标题', 'title'], ['线索', 'title'], ['约定', 'title'], ['title', 'title'],
+    ['状态', 'status'], ['进度', 'status'], ['status', 'status'],
+    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+    ['时间', 'time'], ['时间点', 'time'], ['time', 'time'],
+    ['相关人', 'participants'], ['参与人', 'participants'], ['人物', 'participants'], ['participants', 'participants'],
+    ['内容', 'content'], ['详情', 'content'], ['说明', 'content'], ['进展', 'content'], ['content', 'content'],
+    ['知情', 'knownBy'], ['知情人', 'knownBy'], ['knownBy', 'knownBy'],
+  ]),
+  diyUpdates: new Map([
+    ['区块', 'module'], ['模块', 'module'], ['module', 'module'],
+    ['对象', 'subject'], ['人物', 'subject'], ['归属', 'subject'], ['subject', 'subject'],
+    ['字段', 'field'], ['字段名', 'field'], ['field', 'field'],
+    ['更新方式', 'updateMode'], ['方式', 'updateMode'], ['updateMode', 'updateMode'],
+    ['值', 'value'], ['内容', 'value'], ['结果', 'value'], ['value', 'value'],
+    ['知情', 'knownBy'], ['知情人', 'knownBy'], ['knownBy', 'knownBy'],
+    ['楼层', 'floors'], ['floors', 'floors'],
+  ]),
+  focusArchive: new Map([
+    ['标题', 'title'], ['主题', 'title'], ['title', 'title'],
+    ['时间', 'time'], ['故事时间', 'time'], ['time', 'time'],
+    ['地点', 'location'], ['location', 'location'],
+    ['参与人', 'participants'], ['参与人物', 'participants'], ['participants', 'participants'],
+    ['检索线索', 'searchCues'], ['线索', 'searchCues'], ['标签', 'searchCues'], ['searchCues', 'searchCues'],
+    ['完整经过', 'body'], ['经过', 'body'], ['详情', 'body'], ['内容', 'body'], ['body', 'body'],
+    ['关键原话', 'keyDialogues'], ['原话', 'keyDialogues'], ['关键台词', 'keyDialogues'], ['关键对话', 'keyDialogues'], ['keyDialogues', 'keyDialogues'],
+    ['知情', 'knownBy'], ['知情人', 'knownBy'], ['knownBy', 'knownBy'],
+    ['信息差', 'infoGap'], ['infoGap', 'infoGap'],
+    ['后续影响', 'aftermath'], ['影响', 'aftermath'], ['aftermath', 'aftermath'],
+    ['楼层', 'floors'], ['floors', 'floors'],
+  ]),
+});
+
+const LIST_FIELDS = new Set(['participants', 'searchCues', 'knownBy', 'pair', 'keyDialogues']);
+const OPTIONAL_LIST_FIELDS = new Set(['location']);
+const PROSE_FIELDS = new Set(['summary', 'body', 'change', 'content', 'infoGap', 'aftermath', 'value']);
+
+function trimQuotes(text) {
+  const s = String(text ?? '').trim();
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    return s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+export function parseInlineList(raw) {
+  if (Array.isArray(raw)) {
+    return [...new Set(raw.map(v => trimQuotes(v)).filter(Boolean))];
+  }
+  const s = String(raw ?? '').trim();
+  if (!s || /^(?:无|空|null|none|\[\]|\{\}|-)$/i.test(s)) return [];
+  const inner = s.startsWith('[') && s.endsWith(']') ? s.slice(1, -1) : s;
+  return [...new Set(
+    inner
+      .split(/[,，、;；]+/u)
+      .map(part => trimQuotes(part))
+      .filter(part => part && !/^(?:无|null|none)$/i.test(part))
+  )];
+}
+
+export function parseFloorSpan(raw) {
+  if (Array.isArray(raw)) {
+    const nums = raw.map(Number).filter(n => Number.isInteger(n) && n >= 0);
+    return [...new Set(nums)].sort((a, b) => a - b);
+  }
+  const s = String(raw ?? '').trim();
+  if (!s) return [];
+  const floors = new Set();
+  for (const part of s.split(/[,，、;；]+/u)) {
+    const clean = part.trim().replace(/^第|楼$/gu, '').replace(/^#/u, '').trim();
+    const range = /^(\d+)\s*[-–—~至到]\s*(\d+)$/u.exec(clean);
+    if (range) {
+      const a = Number(range[1]), b = Number(range[2]);
+      const lo = Math.min(a, b), hi = Math.max(a, b);
+      if (hi - lo <= 500) {
+        for (let i = lo; i <= hi; i++) floors.add(i);
+      } else {
+        floors.add(lo);
+        floors.add(hi);
+      }
+      continue;
+    }
+    const single = /^(\d+)$/u.exec(clean);
+    if (single) floors.add(Number(single[1]));
+  }
+  return [...floors].sort((a, b) => a - b);
+}
+
+/**
+ * Strip Memo-generated provenance floor/batch tags before injecting into chat.
+ * Deliberately preserves natural in-story architectural floors ("三楼教室", "一楼厨房").
+ */
+export function stripProvenanceFloors(text) {
+  if (typeof text !== 'string' || !text) return '';
+  return text
+    .replace(/[（(]\s*(?:来源[:：]?\s*)?(?:第\s*\d+(?:\s*[-–—~至]\s*\d+)?\s*楼|#\s*\d+(?:\s*[-–—~]\s*#?\d+)?|MVU\s*#\d+[^）)]*)\s*[）)]/gu, '')
+    .replace(/\[\s*(?:来源[:：]?\s*)?(?:第\s*\d+(?:\s*[-–—~至]\s*\d+)?\s*楼|#\s*\d+(?:\s*[-–—~]\s*#?\d+)?|批次\s*\d+)\s*\]/gu, '')
+    .replace(/(?:^|\n)\s*(?:来源(?:楼层)?|楼层|批次|floorIndex|sourceFloors)\s*[:：][^\n]*/giu, '')
+    .replace(/\b(?:floor|floorIndex)\s*[:=]\s*\d+\b/giu, '')
+    .replace(/(?<![\u4e00-\u9fff0-9])#\d{1,5}(?![\u4e00-\u9fff0-9])/gu, '')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function unwrapCodeFence(rawText) {
+  let text = String(rawText ?? '').replace(/\r\n?/g, '\n').trim();
+  const fenced = /```(?:yaml|yml|json)?\s*\n([\s\S]*?)```/i.exec(text);
+  if (fenced) text = fenced[1].trim();
+  return text;
+}
+
+function splitKeyVal(line) {
+  // Find first ASCII ':' or full-width '：'
+  const idxAscii = line.indexOf(':');
+  const idxFull = line.indexOf('：');
+  let idx = -1;
+  if (idxAscii >= 0 && idxFull >= 0) idx = Math.min(idxAscii, idxFull);
+  else idx = Math.max(idxAscii, idxFull);
+  if (idx <= 0) return null;
+  const key = trimQuotes(line.slice(0, idx)).replace(/^[*_#`]+|[*_#`]+$/g, '').trim();
+  const val = line.slice(idx + 1).trim();
+  return key ? { key, val } : null;
+}
+
+function normalizeJsonResult(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  // Detect legacy 9-module JSON bundle
+  if (Array.isArray(obj.events) && (Array.isArray(obj.summaryView) || Array.isArray(obj.awarenessChanges) || obj.coverage)) {
+    return { _format: 'legacy_json', rawBundle: obj };
+  }
+  const out = {
+    _format: 'memo2_json',
+    macroSummary: null,
+    microSummaries: [],
+    relationshipShifts: [],
+    longThreads: [],
+    newAliases: {},
+    diyUpdates: [],
+    focusArchive: null,
+  };
+  for (const [rawKey, rawVal] of Object.entries(obj)) {
+    const sec = TOP_SECTION_ALIASES.get(rawKey.trim());
+    if (!sec || rawVal == null) continue;
+    if (sec === 'macroSummary' && typeof rawVal === 'object' && !Array.isArray(rawVal)) {
+      out.macroSummary = normalizeObjectFields(rawVal, SECTION_FIELD_ALIASES.macroSummary);
+    } else if (sec === 'focusArchive') {
+      const item = Array.isArray(rawVal) ? rawVal[0] : rawVal;
+      if (item && typeof item === 'object') out.focusArchive = normalizeObjectFields(item, SECTION_FIELD_ALIASES.focusArchive);
+    } else if (sec === 'newAliases') {
+      if (rawVal && typeof rawVal === 'object' && !Array.isArray(rawVal)) {
+        for (const [k, v] of Object.entries(rawVal)) {
+          const list = parseInlineList(v);
+          if (k.trim() && list.length) out.newAliases[k.trim()] = list;
+        }
+      }
+    } else if (Array.isArray(rawVal)) {
+      const map = SECTION_FIELD_ALIASES[sec];
+      out[sec] = rawVal.filter(x => x && typeof x === 'object').map(x => normalizeObjectFields(x, map));
+    }
+  }
+  return out;
+}
+
+function normalizeObjectFields(obj, aliasMap) {
+  const res = {};
+  for (const [k, v] of Object.entries(obj ?? {})) {
+    const field = aliasMap?.get(k.trim());
+    if (!field || v == null) continue;
+    if (LIST_FIELDS.has(field)) res[field] = parseInlineList(v);
+    else if (OPTIONAL_LIST_FIELDS.has(field)) res[field] = Array.isArray(v) ? parseInlineList(v) : trimQuotes(v);
+    else res[field] = typeof v === 'string' ? v.trim() : v;
+  }
+  return res;
+}
+
+/**
+ * Tolerant restricted Chinese YAML parser for Memo 2.0 routine & focus outputs.
+ * Never crashes on Chinese colons, unquoted colons/quotes inside prose, minor
+ * indent wobble, or JSON fallback.
+ */
+export function parseMemo2Yaml(rawText) {
+  const unwrapped = unwrapCodeFence(rawText);
+  if (!unwrapped) throw new Error('模型返回为空，无法解析 Memo 2.0 记忆');
+
+  // JSON fallback path (also handles legacy 9-module JSON seamlessly)
+  if (unwrapped.startsWith('{')) {
+    try {
+      const parsedJson = JSON.parse(unwrapped);
+      const normalized = normalizeJsonResult(parsedJson);
+      if (normalized) return normalized;
+    } catch {
+      // Fall through to YAML parser in case of leading brace text
+    }
+  }
+
+  const result = {
+    _format: 'memo2_yaml',
+    macroSummary: null,
+    microSummaries: [],
+    relationshipShifts: [],
+    longThreads: [],
+    newAliases: {},
+    diyUpdates: [],
+    focusArchive: null,
+  };
+
+  const lines = unwrapped.split('\n');
+  let section = null;
+  let currentItem = null;
+  let currentField = null;
+  let blockMode = false;
+  let blockBaseIndent = -1;
+  let matchedSections = 0;
+
+  const commitFieldValue = (target, field, rawVal) => {
+    if (!target || !field) return;
+    if (rawVal === '|' || rawVal === '|-' || rawVal === '>' || rawVal === '>-') {
+      target[field] = '';
+      currentField = field;
+      blockMode = true;
+      blockBaseIndent = -1;
+      return;
+    }
+    blockMode = false;
+    blockBaseIndent = -1;
+    currentField = field;
+    if (!rawVal) {
+      if (LIST_FIELDS.has(field)) target[field] = target[field] ?? [];
+      else target[field] = target[field] ?? '';
+      return;
+    }
+    if (LIST_FIELDS.has(field)) {
+      target[field] = parseInlineList(rawVal);
+    } else if (OPTIONAL_LIST_FIELDS.has(field)) {
+      target[field] = rawVal.startsWith('[') ? parseInlineList(rawVal) : trimQuotes(rawVal);
+    } else {
+      target[field] = trimQuotes(rawVal);
+    }
+  };
+
+  const ensureCurrentItem = () => {
+    if (section === 'macroSummary') {
+      result.macroSummary ??= {};
+      currentItem = result.macroSummary;
+    } else if (section === 'focusArchive') {
+      result.focusArchive ??= {};
+      currentItem = result.focusArchive;
+    } else if (Array.isArray(result[section]) && !currentItem) {
+      currentItem = {};
+      result[section].push(currentItem);
+    }
+    return currentItem;
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
+    const indent = rawLine.length - rawLine.trimStart().length;
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      if (blockMode && currentItem && currentField && typeof currentItem[currentField] === 'string' && currentItem[currentField]) {
+        currentItem[currentField] += '\n';
+      }
+      continue;
+    }
+    if (trimmed.startsWith('#') && !blockMode) continue;
+
+    // 1. Check top-level section heading (indent <= 1, no leading '-')
+    if (indent <= 1 && !trimmed.startsWith('-')) {
+      const kv = splitKeyVal(trimmed);
+      if (kv && TOP_SECTION_ALIASES.has(kv.key)) {
+        const nextSection = TOP_SECTION_ALIASES.get(kv.key);
+        section = nextSection;
+        matchedSections++;
+        currentItem = null;
+        currentField = null;
+        blockMode = false;
+        blockBaseIndent = -1;
+        if (section === 'macroSummary') {
+          result.macroSummary ??= {};
+          currentItem = result.macroSummary;
+          if (kv.val && !/^(?:\[\]|\{\}|无|空)$/u.test(kv.val)) commitFieldValue(currentItem, 'summary', kv.val);
+        } else if (section === 'focusArchive') {
+          result.focusArchive ??= {};
+          currentItem = result.focusArchive;
+        }
+        continue;
+      }
+      if (kv && !section && matchedSections === 0 && SECTION_FIELD_ALIASES.focusArchive.has(kv.key)) {
+        section = 'focusArchive';
+        matchedSections++;
+        result.focusArchive ??= {};
+        currentItem = result.focusArchive;
+      }
+    }
+
+    if (!section) continue;
+
+    // 2. Special handling for newAliases map
+    if (section === 'newAliases') {
+      const clean = trimmed.replace(/^-\s*/, '');
+      if (/^(?:无|无新别称|空|\[\]|\{\})$/u.test(clean)) continue;
+      const kv = splitKeyVal(clean);
+      if (kv && kv.key.length <= 40) {
+        const aliases = parseInlineList(kv.val);
+        if (aliases.length) {
+          result.newAliases[kv.key] = [...new Set([...(result.newAliases[kv.key] ?? []), ...aliases])];
+        } else {
+          currentField = kv.key;
+          result.newAliases[kv.key] ??= [];
+        }
+      } else if (trimmed.startsWith('-') && currentField) {
+        const item = trimQuotes(trimmed.slice(1));
+        if (item) result.newAliases[currentField] = [...new Set([...(result.newAliases[currentField] ?? []), item])];
+      }
+      continue;
+    }
+
+    const fieldMap = SECTION_FIELD_ALIASES[section];
+
+    // 3. List item starter `- ...`
+    if (trimmed.startsWith('- ') || trimmed === '-') {
+      const afterDash = trimmed.slice(1).trim();
+      // Could be a sub-list element under a list field (e.g. 关键原话 / 参与人 / 检索线索 / 知情)
+      if (currentItem && currentField && (LIST_FIELDS.has(currentField) || OPTIONAL_LIST_FIELDS.has(currentField))) {
+        const kv = splitKeyVal(afterDash);
+        const isSectionField = kv && fieldMap?.has(kv.key);
+        if (!isSectionField && afterDash) {
+          if (!Array.isArray(currentItem[currentField])) {
+            currentItem[currentField] = currentItem[currentField] ? [currentItem[currentField]] : [];
+          }
+          currentItem[currentField].push(trimQuotes(afterDash));
+          blockMode = false;
+          continue;
+        }
+      }
+      // Otherwise starts a new object item in an array section
+      if (Array.isArray(result[section])) {
+        if (/^(?:无|空|\[\])$/u.test(afterDash)) continue;
+        currentItem = {};
+        result[section].push(currentItem);
+        currentField = null;
+        blockMode = false;
+        blockBaseIndent = -1;
+        if (afterDash) {
+          const kv = splitKeyVal(afterDash);
+          if (kv && fieldMap?.has(kv.key)) {
+            commitFieldValue(currentItem, fieldMap.get(kv.key), kv.val);
+          } else {
+            // Fallback single-line list entry
+            const defaultField = section === 'microSummaries' ? 'body' : section === 'longThreads' ? 'content' : 'change';
+            commitFieldValue(currentItem, defaultField, afterDash);
+          }
+        }
+        continue;
+      }
+    }
+
+    // 4. Inside multiline block scalar: check if dedented to a known field key
+    if (blockMode && currentItem && currentField) {
+      const kv = splitKeyVal(trimmed);
+      const isKnownField = kv && fieldMap?.has(kv.key) && (blockBaseIndent < 0 ? indent <= 4 : indent < blockBaseIndent);
+      if (!isKnownField) {
+        if (blockBaseIndent < 0) blockBaseIndent = indent;
+        const piece = rawLine.slice(Math.min(indent, blockBaseIndent)).trimEnd();
+        currentItem[currentField] = currentItem[currentField]
+          ? `${currentItem[currentField]}\n${piece}`
+          : piece;
+        continue;
+      }
+      blockMode = false;
+      blockBaseIndent = -1;
+    }
+
+    // 5. Known field key in current section
+    const kv = splitKeyVal(trimmed);
+    if (kv && fieldMap?.has(kv.key)) {
+      const item = ensureCurrentItem();
+      commitFieldValue(item, fieldMap.get(kv.key), kv.val);
+      continue;
+    }
+
+    // 6. Prose continuation line (contains arbitrary colons/quotes safely!)
+    if (currentItem && currentField && (PROSE_FIELDS.has(currentField) || typeof currentItem[currentField] === 'string')) {
+      currentItem[currentField] = currentItem[currentField]
+        ? `${currentItem[currentField]}\n${trimmed}`
+        : trimmed;
+    }
+  }
+
+  // Final whitespace cleanup
+  const cleanTree = node => {
+    if (!node || typeof node !== 'object') return;
+    if (Array.isArray(node)) { node.forEach(cleanTree); return; }
+    for (const [k, v] of Object.entries(node)) {
+      if (typeof v === 'string') node[k] = v.trim();
+      else if (Array.isArray(v)) node[k] = [...new Set(v.map(x => typeof x === 'string' ? x.trim() : x).filter(Boolean))];
+      else if (v && typeof v === 'object') cleanTree(v);
+    }
+  };
+  cleanTree(result);
+
+  if (!matchedSections) {
+    // One last attempt to find embedded JSON object inside prose
+    const firstBrace = unwrapped.indexOf('{'), lastBrace = unwrapped.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        const parsedJson = JSON.parse(unwrapped.slice(firstBrace, lastBrace + 1));
+        const normalized = normalizeJsonResult(parsedJson);
+        if (normalized) return normalized;
+      } catch { /* fall through */ }
+    }
+    throw new Error('未识别到 Memo 2.0 固定 YAML 区块（如 大总结 / 小总结 / 重点精记）');
+  }
+
+  return result;
+}
+
+export function yamlInlineList(items) {
+  const list = [...new Set((Array.isArray(items) ? items : [items]).map(v => String(v ?? '').trim()).filter(Boolean))];
+  if (!list.length) return '[]';
+  return `[${list.map(s => s.replace(/[\r\n]+/g, ' ').replace(/[\[\]]/g, '')).join(', ')}]`;
+}
+
+export function yamlField(key, value, indent = 2, { stripFloors = true } = {}) {
+  const pad = ' '.repeat(indent);
+  if (Array.isArray(value)) {
+    const clean = value.map(v => stripFloors ? stripProvenanceFloors(String(v ?? '')) : String(v ?? '')).filter(Boolean);
+    if (!clean.length) return '';
+    return `${pad}${key}: ${yamlInlineList(clean)}`;
+  }
+  const raw = stripFloors ? stripProvenanceFloors(String(value ?? '')) : String(value ?? '').trim();
+  if (!raw) return '';
+  if (raw.includes('\n') || raw.length > 90) {
+    const bodyPad = ' '.repeat(indent + 2);
+    return `${pad}${key}: |\n${raw.split('\n').map(line => `${bodyPad}${line}`).join('\n')}`;
+  }
+  return `${pad}${key}: ${raw}`;
+}
+
+/**
+ * Render structured Memo 2.0 YAML prompt for chat injection.
+ * Strictly omits all floor/batch metadata; calm objective epistemic note only.
+ */
+export function renderRecallYaml({
+  sceneTime = '',
+  ambiguities = [],
+  focusArchives = [],
+  hotMicros = [],
+  warmMacros = [],
+  relationships = [],
+  diyItems = [],
+  characterFacts = [],
+  epistemicGuards = [],
+  activeThreads = [],
+  coldItems = [],
+  externalState = '',
+} = {}) {
+  const blocks = [];
+  const metaLines = [
+    '记忆规则: 以下为当前剧情的历史记忆档案。私密事件与关系演变均以“知情”名单为准，未列在知情名单中的角色按不知情处理；标注“公开”的内容为在场或公开信息。',
+  ];
+  if (sceneTime) metaLines.push(`当前时间参照: ${stripProvenanceFloors(sceneTime)}`);
+  if (ambiguities.length) {
+    metaLines.push(`同名待区分: ${ambiguities.map(a => `${a.name}（${(a.owners ?? []).join(' / ')}）`).join('；')}`);
+  }
+  blocks.push(metaLines.join('\n'));
+
+  if (focusArchives.length) {
+    const lines = ['重点精记:'];
+    for (const item of focusArchives) {
+      lines.push(`  - 标题: ${stripProvenanceFloors(item.title || '重点事件')}`);
+      for (const [k, v] of [
+        ['时间', item.time],
+        ['地点', item.location],
+        ['参与人', item.participants],
+        ['完整经过', item.body],
+        ['关键原话', item.keyDialogues],
+        ['知情', item.knownBy?.length ? item.knownBy : null],
+        ['信息差', item.infoGap],
+        ['后续影响', item.aftermath],
+      ]) {
+        if (!v || (Array.isArray(v) && !v.length)) continue;
+        if (k === '关键原话' && Array.isArray(v)) {
+          lines.push('    关键原话:');
+          for (const q of v) lines.push(`      - ${stripProvenanceFloors(q)}`);
+        } else {
+          const rendered = yamlField(k, v, 4);
+          if (rendered) lines.push(rendered);
+        }
+      }
+    }
+    blocks.push(lines.join('\n'));
+  }
+
+  if (hotMicros.length || warmMacros.length) {
+    const lines = ['近期剧情:'];
+    if (warmMacros.length) {
+      lines.push('  阶段概况:');
+      for (const macro of warmMacros) {
+        lines.push(`    - 时间: ${stripProvenanceFloors(macro.time || '近期阶段')}`);
+        for (const [k, v] of [['地点', macro.location], ['参与人', macro.participants], ['概况', macro.summary]]) {
+          const rendered = yamlField(k, v, 6);
+          if (rendered) lines.push(rendered);
+        }
+      }
+    }
+    if (hotMicros.length) {
+      lines.push('  近期细节:');
+      for (const micro of hotMicros) {
+        lines.push(`    - 标题: ${stripProvenanceFloors(micro.title || '近期事件')}`);
+        for (const [k, v] of [
+          ['时间', micro.time],
+          ['地点', micro.location],
+          ['参与人', micro.participants],
+          ['经过', micro.body],
+          ['知情', micro.knownBy?.length ? micro.knownBy : null],
+          ['信息差', micro.infoGap],
+        ]) {
+          const rendered = yamlField(k, v, 6);
+          if (rendered) lines.push(rendered);
+        }
+      }
+    }
+    blocks.push(lines.join('\n'));
+  }
+
+  if (relationships.length || diyItems.length || characterFacts.length || epistemicGuards.length) {
+    const lines = ['人物与关系:'];
+    if (relationships.length) {
+      lines.push('  关系演变:');
+      for (const rel of relationships) {
+        lines.push(`    - 双方: ${yamlInlineList(rel.pair)}`);
+        if (rel.chain) {
+          const rendered = yamlField('演进脉络', rel.chain, 6);
+          if (rendered) lines.push(rendered);
+        }
+        if (rel.latest) {
+          const rendered = yamlField('最新阶段', rel.latest, 6);
+          if (rendered) lines.push(rendered);
+        }
+        if (rel.knownBy?.length) {
+          const rendered = yamlField('知情', rel.knownBy, 6);
+          if (rendered) lines.push(rendered);
+        }
+      }
+    }
+    if (diyItems.length) {
+      lines.push('  DIY记录:');
+      for (const diy of diyItems) {
+        lines.push(`    - 对象: ${stripProvenanceFloors(diy.subject || '全局')}`);
+        lines.push(`      字段: ${stripProvenanceFloors(diy.label || diy.field)}`);
+        const valLine = yamlField('状态', diy.value, 6);
+        if (valLine) lines.push(valLine);
+        if (diy.knownBy?.length) {
+          const kLine = yamlField('知情', diy.knownBy, 6);
+          if (kLine) lines.push(kLine);
+        }
+      }
+    }
+    if (characterFacts.length) {
+      lines.push('  人物核心事实:');
+      for (const person of characterFacts) {
+        lines.push(`    - 人物: ${stripProvenanceFloors(person.subject)}`);
+        for (const fact of person.facts) {
+          const fLine = yamlField(stripProvenanceFloors(fact.label), fact.value, 6);
+          if (fLine) lines.push(fLine);
+        }
+      }
+    }
+    if (epistemicGuards.length) {
+      lines.push('  关键信息差红线:');
+      for (const g of epistemicGuards) {
+        lines.push(`    - ${stripProvenanceFloors(g.text)}`);
+      }
+    }
+    blocks.push(lines.join('\n'));
+  }
+
+  if (activeThreads.length) {
+    const lines = ['进行中长期伏笔:'];
+    for (const thread of activeThreads) {
+      lines.push(`  - 标题: ${stripProvenanceFloors(thread.title)}`);
+      for (const [k, v] of [
+        ['状态', thread.status],
+        ['相关人', thread.participants],
+        ['内容', thread.content],
+        ['知情', thread.knownBy?.length ? thread.knownBy : null],
+      ]) {
+        const rendered = yamlField(k, v, 4);
+        if (rendered) lines.push(rendered);
+      }
+    }
+    blocks.push(lines.join('\n'));
+  }
+
+  if (coldItems.length) {
+    const lines = ['远期关联记忆:'];
+    for (const item of coldItems) {
+      lines.push(`  - 标题: ${stripProvenanceFloors(item.title || '历史事件')}`);
+      for (const [k, v] of [
+        ['时间', item.time],
+        ['地点', item.location],
+        ['参与人', item.participants],
+        ['经过', item.body],
+        ['知情', item.knownBy?.length ? item.knownBy : null],
+        ['信息差', item.infoGap],
+      ]) {
+        const rendered = yamlField(k, v, 4);
+        if (rendered) lines.push(rendered);
+      }
+    }
+    blocks.push(lines.join('\n'));
+  }
+
+  if (externalState) {
+    blocks.push(`外部只读状态: ${stripProvenanceFloors(externalState)}`);
+  }
+
+  return blocks.filter(Boolean).join('\n\n');
+}
+
+/**
+ * Compact YAML snapshot fed back to the summary LLM so it knows which active
+ * threads closed, how relationships evolved, and what DIY fields hold now.
+ */
+export function renderSummaryStateSnapshot({
+  recentMacros = [],
+  activeThreads = [],
+  relationships = [],
+  diyStates = [],
+  diyDefinitions = [],
+} = {}) {
+  const parts = [];
+  if (recentMacros.length) {
+    const lines = ['前情大总结锚点:'];
+    for (const m of recentMacros) {
+      lines.push(`  - 时间: ${m.time || '前一批次'}`);
+      const sLine = yamlField('要点', m.summary, 4, { stripFloors: false });
+      if (sLine) lines.push(sLine);
+    }
+    parts.push(lines.join('\n'));
+  }
+  if (activeThreads.length) {
+    const lines = ['当前进行中长期伏笔:'];
+    for (const t of activeThreads) {
+      lines.push(`  - 标题: ${t.title}`);
+      lines.push(`    状态: ${t.status || '进行中'}`);
+      if (t.participants?.length) lines.push(`    相关人: ${yamlInlineList(t.participants)}`);
+      const cLine = yamlField('内容', t.content, 4, { stripFloors: false });
+      if (cLine) lines.push(cLine);
+    }
+    parts.push(lines.join('\n'));
+  }
+  if (relationships.length) {
+    const lines = ['相关人物既有关系脉络:'];
+    for (const r of relationships) {
+      lines.push(`  - 双方: ${yamlInlineList(r.pair)}`);
+      const cLine = yamlField('演进', r.chain, 4, { stripFloors: false });
+      if (cLine) lines.push(cLine);
+    }
+    parts.push(lines.join('\n'));
+  }
+  if (diyStates.length) {
+    const lines = ['既有DIY字段状态:'];
+    for (const d of diyStates) {
+      lines.push(`  - 区块: ${d.module}`);
+      lines.push(`    对象: ${d.subject || '全局'}`);
+      lines.push(`    字段: ${d.field}`);
+      lines.push(`    更新方式: ${d.updateModeLabel}`);
+      const vLine = yamlField('当前值', d.value, 4, { stripFloors: false });
+      if (vLine) lines.push(vLine);
+    }
+    parts.push(lines.join('\n'));
+  }
+  if (diyDefinitions.length) {
+    const lines = ['已启用的DIY固定字段定义:'];
+    for (const def of diyDefinitions) {
+      lines.push(`  - 区块: ${def.moduleName}`);
+      lines.push(`    归属: ${def.scope === 'global' ? '全局' : (def.subject || '对应人物')}`);
+      lines.push(`    更新方式: ${def.updateModeLabel}`);
+      if (def.description) {
+        const dLine = yamlField('说明', def.description, 4, { stripFloors: false });
+        if (dLine) lines.push(dLine);
+      }
+      lines.push(`    字段列表: ${yamlInlineList(def.fields.map(f => f.label))}`);
+    }
+    parts.push(lines.join('\n'));
+  }
+  return parts.join('\n\n') || '当前暂无前序长期状态，按本批正文直接建立。';
+}

@@ -4,7 +4,7 @@ import { createLifecycleService } from './application/lifecycle.js';
 import { createOperationsService } from './application/operations.js';
 import { createDiagnosticsService } from './application/diagnostics.js';
 import { createViewService } from './application/view.js';
-import { createSettingsService,summaryIndependentSettings } from './application/settings.js';
+import { createSettingsService,summaryIndependentSettings,vectorAffectingSettings } from './application/settings.js';
 import { createMemoryService } from './application/memory.js';
 import { createSummaryService } from './application/summary.js';
 import { createAutomaticService } from './application/automatic.js';
@@ -242,21 +242,21 @@ export function createProductApplication({ host = globalThis, adapter = null, co
   let knowledgeJob=false,automaticPaused=false,autoInvalidSources=new Set();
   const operations = new Set(), apiOperations = new Set(), injectedPayloads = new WeakSet();
   const memoryMutationGuards=new Map();
-  const keys = { summary: '', supplement:'', assistant: '', embedding: '', rerank: '',dynamicPersona:'',personaReview:'',knowledge:'' };
+  const keys = { summary: '', focusSummary: '', supplement:'', assistant: '', embedding: '', rerank: '',dynamicPersona:'',personaReview:'',knowledge:'' };
   const keyOrigins={},keyVersions={},keyEdited=new Set();let credentialsLoaded=false;
   const prefixFor=k=>k==='summary'?'provider':k;
   
-  const core = controller ?? createProductShellController({ host, adapterFactory: h => (hostAdapter ??= new HostAdapter(h)), adapter, fetchImpl, supplementModelFactory:()=>{if(core.settings.supplementFollowSummary&&!core.settings.supplementModel)return null;const c=client('supplement');return {profile:{model:c.profile.model,maxTokens:core.settings.outputBudgetUnits,summaryRequestMode:core.settings.summaryRequestMode,summaryStreaming:core.settings.summaryStreaming},chatCompletions:(p,o)=>c.chatCompletions(p,o)};}, onChange: () => notify(), runtimeRules: ({currentOnly=false}={}) => currentOnly?moduleRules(state.modules):`故事时间以对应楼层原文为准；回忆、约定日期与当前场景日期分别记录，不套用全局日期。外部权威状态（只读）：${externalState()}\n${moduleRules(state.modules)}`, shouldInvalidate:reason=>reason!=='CHAT_CHANGED'||!tracking?sourceEventRelevant(reason):Promise.resolve().then(()=>hostAdapter.currentRef()).then(ref=>sourceEventRelevant(reason,{sameRef:Boolean(ref)&&stableStringify(ref)===boundRefKey}),()=>true), summaryBundleValidator:()=>{const definitions=clone(state.modules);return bundle=>checkModuleBundle(bundle,definitions);} });
+  const core = controller ?? createProductShellController({ host, adapterFactory: h => (hostAdapter ??= new HostAdapter(h)), adapter, fetchImpl, supplementModelFactory:()=>{if(core.settings.supplementFollowSummary&&!core.settings.supplementModel)return null;const c=client('supplement');return {profile:{model:c.profile.model,maxTokens:core.settings.outputBudgetUnits,summaryRequestMode:core.settings.summaryRequestMode,summaryStreaming:core.settings.summaryStreaming},chatCompletions:(p,o)=>c.chatCompletions(p,o)};}, customModulesProvider: () => state.modules, onChange: () => notify(), runtimeRules: ({currentOnly=false}={}) => currentOnly?moduleRules(state.modules):`故事时间以对应楼层原文为准；回忆、约定日期与当前场景日期分别记录，不套用全局日期。外部权威状态（只读）：${externalState()}\n${moduleRules(state.modules)}`, shouldInvalidate:reason=>reason!=='CHAT_CHANGED'||!tracking?sourceEventRelevant(reason):Promise.resolve().then(()=>hostAdapter.currentRef()).then(ref=>sourceEventRelevant(reason,{sameRef:Boolean(ref)&&stableStringify(ref)===boundRefKey}),()=>true), summaryBundleValidator:()=>{const definitions=clone(state.modules);return bundle=>checkModuleBundle(bundle,definitions);} });
   let globalWorkspace,globalLoaded=false,globalLoading=null,assistantActive=false;
   const globalStore=async()=>{
     hostAdapter??=new HostAdapter(host);await hostAdapter.ready?.();
     if(!hostAdapter.getStore)throw new Error('宿主没有提供全局扩展存储');
     return hostAdapter.getStore({scope:'extension'});
   };
-  const apiSettings=createGlobalSettings({getStore:globalStore,onApply:settings=>{const recallSettingsChanged=stableStringify(summaryIndependentSettings({...core.settings,narrativeExtraction:''}))!==stableStringify(summaryIndependentSettings({...settings,narrativeExtraction:''})),readingChanged=core.settings.narrativeExtraction!==settings.narrativeExtraction;core.useGlobalSettings(settings);core.setSessionCredential(effectiveKeys().summary);if(recallSettingsChanged)recallChanged({vectors:true});else if(readingChanged)recallChanged();notify();}});
+  const apiSettings=createGlobalSettings({getStore:globalStore,onApply:settings=>{const recallSettingsChanged=stableStringify(summaryIndependentSettings({...core.settings,narrativeExtraction:''}))!==stableStringify(summaryIndependentSettings({...settings,narrativeExtraction:''})),vectorSettingsChanged=stableStringify(vectorAffectingSettings(core.settings))!==stableStringify(vectorAffectingSettings(settings)),readingChanged=core.settings.narrativeExtraction!==settings.narrativeExtraction;core.useGlobalSettings(settings);core.setSessionCredential(effectiveKeys().summary);if(vectorSettingsChanged)recallChanged({vectors:true});else if(recallSettingsChanged||readingChanged)recallChanged();notify();}});
   const credentials=createCredentialStore({getStore:globalStore});
   let autoRunning=false,personaLaunch=null,personaCommandVersion=0;
-  const state = { credentialSaved:{},credentialErrors:{}, modules:[],moduleSnapshots:[],moduleCurrent:[],mvuPaths:[],mvuStatus:'no_chat', status: 'unbound', message: '开始总结时自动读取 TT 当前聊天', cards: [], documents: [], history: [], batches: [], records: {}, conversations: [], conversationId: 'main', proposal: null, lastApplied: null, draft: '', preview: null, actual: null, progress: '', savedThrough: -1, hidden: [], stale: false };
+  const state = { credentialSaved:{},credentialErrors:{}, modules:[],moduleSnapshots:[],moduleCurrent:[],mvuPaths:[],mvuStatus:'no_chat', focusArchives:[], status: 'unbound', message: '开始总结时自动读取 TT 当前聊天', cards: [], documents: [], history: [], batches: [], records: {}, conversations: [], conversationId: 'main', proposal: null, lastApplied: null, draft: '', preview: null, actual: null, progress: '', savedThrough: -1, hidden: [], stale: false };
   state.memoryRetrospective=retrospectiveState(null);
   const notify = () => { try { if(onInvalidate)onInvalidate();else onChange(publicState()); } catch { /* paint failure must not affect persistence */ } };
   const runtimeLog=createRuntimeLog({getStore:globalStore,onChange:notify,canRecover:()=>!disposed});

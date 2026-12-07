@@ -11,7 +11,7 @@ import {savedBatchOperation} from './product-batches.js';
 import {decodeVectorDocumentAsync} from './product-vector-storage.js';
 
 const NS='shiyi-memory-archives',MEMORY='shiyi-product-memory',WORK='shiyi-product-workspace';
-const roots=['ui','hidden','auto-progress','summary-batches','dynamic-persona','vector-excluded','event-merge-decisions-v1','memory-quality-v1','memory-retrospective-v1','custom-mvu-snapshots'];
+const roots=['ui','hidden','auto-progress','summary-batches','dynamic-persona','vector-excluded','event-merge-decisions-v1','memory-quality-v1','memory-retrospective-v1','custom-mvu-snapshots','focus-archives-v1'];
 const versionFields=new Set(['versionId','baseVersionId','archiveId','appliedVersionId']);
 const fail=message=>Object.assign(new Error(message),{code:'MEMORY_ARCHIVE_INVALID'});
 const addressKey=a=>stableStringify([a.namespace,a.key]);
