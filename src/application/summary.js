@@ -918,8 +918,8 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
     if (starredInRange.length > 0 && span > 300) {
       throw new Error('单次星标重点精记最多跨 300 楼，请缩小区间分段精记');
     }
-    if (starredInRange.length === 0 && span > 12) {
-      throw new Error('所选范围超过 12 楼且尚未标记 ★ 重点楼层；请先在聊天消息顶栏左侧或「大事记速查」中点亮 ★，或将直接精记范围缩小至 12 楼以内');
+    if (starredInRange.length === 0 && span > 100) {
+      throw new Error('未标记 ★ 时单次直接重点精记最多选择 100 楼；如需跨更大区间（最高 300 楼），可先为关键楼层点亮 ★');
     }
 
     const c = appScope.client('focusSummary');

@@ -100,7 +100,7 @@ export function mountFocusArchive({ panel, app, run, host, onOpenApi = () => {} 
         const lo = pendingStars[0].floorIndex, hi = pendingStars.at(-1).floorIndex;
         hint.textContent = `未手填起止楼层：点击生成将自动覆盖待精记 ★ 区间（第 ${lo}–${hi} 楼，共 ${pendingStars.length} 个 ★ 重点楼层）+ 区间常规总结 + 内部记忆召回。`;
       } else {
-        hint.textContent = '选择楼层范围后，将自动联动 ★ 重点楼层、区间常规总结与 Memo 记忆库召回（12 楼以内窄区间也支持无 ★ 直接精记）。';
+        hint.textContent = '选择楼层范围后，将自动联动 ★ 重点楼层、区间常规总结与 Memo 记忆库召回（未打 ★ 的老聊天也完全兼容，100 楼内可直接精记）。';
       }
       return;
     }
@@ -123,10 +123,10 @@ export function mountFocusArchive({ panel, app, run, host, onOpenApi = () => {} 
     if (inRangeStars.length > 0) {
       const shown = inRangeStars.slice(0, 6).map(x => x.floorIndex).join('、') + (inRangeStars.length > 6 ? '…' : '');
       hint.textContent = `已就绪：第 ${lo}–${hi} 楼内含 ${inRangeStars.length} 个 ★ 重点楼层（第 ${shown} 楼）+ ${routineMatches > 0 ? `${routineMatches} 条区间常规总结脉络` : '自动衔接前序批次总结'} + 1 次 Memo 记忆库连贯召回。`;
-    } else if (span <= 12) {
-      hint.textContent = `第 ${lo}–${hi} 楼（窄区间 ${span} 楼，无 ★）：将直接读取该区间原文 + ${routineMatches > 0 ? `${routineMatches} 条既有总结` : '前序锚点'} + 1 次 Memo 记忆库连贯召回。`;
+    } else if (span <= 100) {
+      hint.textContent = `老聊天 / 无 ★ 直接精记模式：第 ${lo}–${hi} 楼（共 ${span} 楼）未标 ★，将直接读取该区间清洗后正文 + ${routineMatches > 0 ? `${routineMatches} 条既有总结` : '前序锚点'} + 1 次 Memo 记忆库连贯召回。`;
     } else {
-      hint.textContent = `提示：第 ${lo}–${hi} 楼跨度为 ${span} 楼且尚未包含 ★ 重点楼层；请先在聊天顶栏或上方“补打 ★”标记关键楼层，或缩小至 12 楼以内。`;
+      hint.textContent = `提示：第 ${lo}–${hi} 楼跨度为 ${span} 楼（超过无 ★ 直接精记 100 楼上限）；请先为关键楼层点亮 ★（星标模式最高支持 300 楼跨度），或缩小至 100 楼以内。`;
     }
   }
 
