@@ -30,24 +30,25 @@ import {
 import { stripNonStoryRpgBlocks } from './memo2-summary.js';
 
 /**
- * General-purpose Chinese conceptual synonym clusters for non-exact semantic
- * expansion (works offline across any RPG / novel setting without hardcoding).
+ * Cross-genre universal Chinese conceptual synonym clusters (Sci-Fi, Fantasy,
+ * Modern Detective/Workplace, Martial/Historical, Romance/Drama) for offline
+ * semantic expansion without any story-specific hardcoding.
  */
 const CONCEPT_CLUSTERS = Object.freeze([
-  ['功法', '心法', '秘籍', '正传', '剑法', '剑术', '武学', '术法', '剑意', '口诀', '修行', '修炼', '传授', '内功', '灵气', '参同契', '招式', '法门', '吐纳', '功诀', '锻体', '灵识'],
-  ['武器', '法器', '兵器', '短刀', '长剑', '佩剑', '名刀', '太刀', '枪械', '匕首', '符箓', '法宝', '装备', '护具'],
-  ['丹药', '药剂', '灵石', '灵药', '草药', '伤势', '疗伤', '治疗', '解毒', '中毒', '恢复', '灵泉', '补药'],
-  ['通讯', '短信', '电话', '手机', '电报', '联络', '联系', '消息', '传讯', '发信', '留言', '邮件', '号码'],
-  ['钱财', '资金', '账款', '欠款', '经费', '悬赏', '赏金', '赎金', '支票', '报酬', '酬劳', '财产', '赃款', '费用'],
-  ['秘密', '真相', '隐瞒', '骗局', '伪装', '卧底', '身世', '真名', '来历', '暗线', '内情', '底细', '身份'],
-  ['约定', '承诺', '契约', '委托', '交易', '合作', '同盟', '条件', '要求', '誓言', '赌约', '计划', '安排'],
-  ['家族', '宗门', '家主', '族人', '本邸', '家规', '除籍', '门派', '世家', '继承', '家传', '执事', '拜帖'],
-  ['学校', '教室', '班主任', '转学', '旁听证', '考试', '武道馆', '社团', '道场', '同学', '学姐', '学妹'],
-  ['葬礼', '安葬', '墓地', '坟墓', '禅院', '寺庙', '祭拜', '遗物', '父母', '遗体', '骨灰'],
-  ['绑架', '刺杀', '袭击', '埋伏', '劫匪', '绑匪', '暗杀', '通缉', '围剿', '追杀', '冲突', '交手', '对峙'],
-  ['情报', '档案', '详档', '调查', '密报', '线索', '探查', '监视', '追踪', '据点', '线人'],
-  ['感情', '告白', '婚约', '亲密', '坦白', '吃醋', '约会', '同居', '关系', '信任', '依赖', '疏远'],
-  ['福地', '遗迹', '秘境', '灵脉', '觉醒', '异动', '封印', '禁地', '阵法', '结界'],
+  ['功法', '心法', '秘籍', '剑法', '剑术', '武学', '术法', '口诀', '修行', '修炼', '内功', '招式', '法门', '魔法', '法术', '咒语', '禁术', '异能', '技能', '传授'],
+  ['武器', '法器', '兵器', '短刀', '长剑', '佩剑', '名刀', '太刀', '枪械', '匕首', '符箓', '法宝', '装备', '护具', '圣遗物', '遗物', '信物', '钥匙', '物件'],
+  ['丹药', '药剂', '魔药', '药水', '草药', '伤势', '疗伤', '治疗', '解毒', '中毒', '恢复', '补药', '手术', '诊断'],
+  ['通讯', '短信', '电话', '手机', '电报', '联络', '联系', '消息', '传讯', '发信', '留言', '邮件', '号码', '暗号', '频道'],
+  ['钱财', '资金', '账款', '欠款', '经费', '悬赏', '赏金', '赎金', '支票', '报酬', '酬劳', '财产', '赃款', '费用', '债务', '账本', '合同', '投资'],
+  ['秘密', '真相', '隐瞒', '骗局', '伪装', '卧底', '身世', '真名', '来历', '暗线', '内情', '底细', '身份', '机密', '背叛', '阴谋'],
+  ['约定', '承诺', '契约', '委托', '交易', '合作', '同盟', '条件', '要求', '誓言', '赌约', '计划', '安排', '协议', '谈判', '托付'],
+  ['家族', '宗门', '家主', '族人', '家规', '门派', '世家', '继承', '家传', '执事', '组织', '势力', '公司', '集团', '阵营', '公会', '帮派'],
+  ['学校', '学院', '教室', '班主任', '转学', '考试', '社团', '同学', '学姐', '学妹', '导师', '教授', '学生'],
+  ['葬礼', '安葬', '墓地', '坟墓', '祭拜', '遗物', '父母', '遗体', '骨灰', '遗嘱', '逝世'],
+  ['绑架', '刺杀', '袭击', '埋伏', '劫匪', '绑匪', '暗杀', '通缉', '围剿', '追杀', '冲突', '交手', '对峙', '案件', '凶手', '嫌疑'],
+  ['情报', '档案', '资料', '调查', '密报', '线索', '探查', '监视', '追踪', '据点', '线人', '证据', '监控', '证词', '报告'],
+  ['感情', '告白', '婚约', '亲密', '坦白', '吃醋', '约会', '同居', '关系', '信任', '依赖', '疏远', '分手', '求婚'],
+  ['遗迹', '秘境', '禁地', '封印', '阵法', '结界', '异变', '觉醒', '实验室', '基地', '飞船', '芯片', '义体', '系统', '数据库', '黑客', '代码', '能源'],
 ]);
 
 const TERM_TO_CLUSTERS = new Map();
@@ -61,36 +62,61 @@ for (const [idx, cluster] of CONCEPT_CLUSTERS.entries()) {
 const BOOK_TITLE_RE = /《([^《》]{2,24})》/gu;
 const POSSESSIVE_CONCEPT_RE = /([\u4e00-\u9fff]{2,8})(?:家|氏|门|派|族)?(?:的|之|里|那边的?)([\u4e00-\u9fff]{2,8})/gu;
 
+// Standard Chinese grammar stop-words + universal RP OOC meta-words (zero story-specific terms!)
 const STOP_QUERY_WORDS = new Set([
   '什么', '怎么', '怎样', '如何', '为什么', '为何', '现在', '刚才', '刚刚', '一下', '这个', '那个', '这些', '那些',
-  '我们', '你们', '他们', '她们', '自己', '这里', '那里', '事情', '问题', '情况', '东西', '地方', '时候',
-  '继续', '然后', '接着', '已经', '还是', '就是', '不是', '可以', '应该', '知道', '觉得', '看到', '听到',
-  '回来', '回去', '过来', '过去', '之后', '之前', '以后', '以前', '开始', '结束', '说话', '说道', '起来', '下来',
-  '出来', '进去', '一起', '没有', '不要', '不能', '可能', '那么', '这么', '所以', '因为', '但是', '不过',
-  '如果', '虽然', '而且', '或者', '还有', '只是', '一直', '原来', '其实', '真的', '确实', '终于', '对了', '别让',
+  '我们', '你们', '他们', '她们', '自己', '这里', '那里', '那边', '这边', '事情', '问题', '情况', '东西', '地方', '时候',
+  '继续', '然后', '接着', '已经', '还是', '就是', '不是', '可以', '应该', '知道', '觉得', '以为', '看到', '听到',
+  '回来', '回去', '过来', '过去', '之后', '之前', '以后', '以前', '后来', '目前', '开始', '结束', '说话', '说道', '起来', '下来',
+  '出来', '进去', '一起', '没有', '不要', '不能', '不用', '不会', '可能', '那么', '这么', '所以', '因为', '但是', '不过',
+  '如果', '虽然', '而且', '或者', '还有', '只是', '一直', '原来', '其实', '真的', '确实', '终于', '对了', '别让', '千万',
+  '到底', '究竟', '说起', '提到', '区别', '一回事', '怎么回事', '那件', '件事', '一点', '多少', '随便',
+  '今天', '昨天', '明天', '早上', '中午', '晚上',
+  '剧情', '时间', '时间线', '人物', '重心', '原作', '扭转', '随后', '设定', '主线', '发展',
 ]);
 
-// Lightweight cache for archive-wide Entity-Concept Association Graph
-const graphCache = new WeakMap();
+// Pure Chinese grammatical glue particles: filters sliding n-gram artifacts
+// like "的时间", "作的时", "把自己" without touching dictionary entities or concept nouns.
+const GLUE_PARTICLE_RE = /[的了着过得是在有把被给对向从和与跟让叫替于之以而及或但也都被就还又再才只很太最更蛮这那我你他她它谁怎哪么呢吗吧啊呀哦嗯嘛哈别没不]/u;
+const STOP_WORDS_BY_LEN = [...STOP_QUERY_WORDS].sort((a, b) => b.length - a.length);
+
+// Universal narrative transition verbs/nouns (origin, transfer, handover, reveal, conflict, agreement)
+// Applicable across every genre: sci-fi, fantasy, detective, modern, historical, martial arts.
+const FACTUAL_ANCHOR_RE = /(?:传授|亲授|交付|交出|移交|交还|赠予|赐下|托付|委托|接手|保管|转交|夺取|窃取|交换|交易|定约|立约|立下|约定|协议|签署|合作|挑明|揭露|坦白|查明|发现|拆穿|隐瞒|背叛|交锋|对峙|博弈|试探|谈判|密议|密谈|救下|制服|抓获|逮捕|审讯|逼迫|拒绝|答应|点破|指点|继承|遗留|真相|身世|秘密|来历|起源|出处|核查|调换|伪造|潜入|接头)/u;
+
+function titleFamilyRoot(title) {
+  return String(title ?? '').split(/[·・:：\-—]/u)[0].trim();
+}
+
+// Content-fingerprinted LRU cache (size 4) so `.filter()` copies still hit cache!
+const graphLru = new Map();
 
 /**
  * Automatically build an archive-level Entity <-> Concept / Proper-Title graph
- * from existing memory cards with zero story-specific hardcoding.
+ * plus earliest origin floors for every proper title & entity (zero story hardcoding).
  */
 export function buildEntityConceptGraph(cards, lexicon) {
-  if (Array.isArray(cards) && graphCache.has(cards)) return graphCache.get(cards);
+  const arr = Array.isArray(cards) ? cards : [];
+  const lexLen = lexicon?.entries?.length ?? 0;
+  const cacheKey = `${arr.length}|${arr[0]?.id ?? ''}|${arr.at(-1)?.id ?? ''}|${lexLen}`;
+  if (graphLru.has(cacheKey)) return graphLru.get(cacheKey);
   const ownerToTitles = new Map();
   const ownerToCues = new Map();
   const ownerAliases = new Map();
   const titleToClusters = new Map();
+  const entityOriginFloor = new Map();
 
   // Map clan/surname roots & full names from dictionary
+  const nonPersonDictTerms = [];
   for (const entry of lexicon?.entries ?? []) {
     if (entry.disabled) continue;
     const canon = foldName(entry.name);
+    if (entry.kind && entry.kind !== '人物' && canon.length >= 2) {
+      nonPersonDictTerms.push(canon);
+    }
     const roots = new Set([canon]);
     for (const a of entry.aliases ?? []) if (a.length >= 2) roots.add(foldName(a));
-    // Add 2-char clan/surname root for 3-4 char East Asian names (e.g. 霜月纱季 -> 霜月, 霜月家)
+    // Add 2-char family/clan prefix for 3-4 char East Asian names (e.g. 欧阳明月 -> 欧阳, 欧阳家)
     if (/^[\u4e00-\u9fff]{3,4}$/u.test(entry.name)) {
       const prefix2 = foldName(entry.name.slice(0, 2));
       roots.add(prefix2);
@@ -109,19 +135,37 @@ export function buildEntityConceptGraph(cards, lexicon) {
     if (!bucket) { bucket = new Map(); map.set(key, bucket); }
     bucket.set(val, (bucket.get(val) ?? 0) + 1);
   };
+  const recordOrigin = (key, floor) => {
+    if (!key || floor < 0) return;
+    const prev = entityOriginFloor.get(key);
+    if (prev === undefined || floor < prev) entityOriginFloor.set(key, floor);
+  };
 
-  for (const card of cards ?? []) {
+  for (const card of arr) {
     if (!card || card.category === 'awarenessChanges') continue;
     const blob = `${card.title ?? ''} ${card.description ?? ''} ${(card.searchCues ?? card.tags ?? []).join(' ')}`;
     if (!blob.trim()) continue;
+    const cardFloor = cardMinFloor(card);
     const titles = [];
     for (const m of blob.matchAll(BOOK_TITLE_RE)) {
       const t = foldName(m[1].trim());
-      if (t.length >= 2) titles.push(t);
+      if (t.length >= 2) {
+        titles.push(t);
+        if (card.category === 'events') {
+          recordOrigin(t, cardFloor);
+          recordOrigin(titleFamilyRoot(t), cardFloor);
+        }
+      }
     }
     const cues = [...(card.searchCues ?? []), ...(card.tags ?? [])]
       .map(s => foldName(String(s ?? '').trim()))
       .filter(s => s.length >= 2 && s.length <= 20);
+    if (card.category === 'events') {
+      const titleFold = foldName(card.title ?? '');
+      for (const np of nonPersonDictTerms) {
+        if (titleFold.includes(np)) recordOrigin(np, cardFloor);
+      }
+    }
     if (!titles.length && !cues.length) continue;
 
     // Tag each discovered 《Title》 with the concept clusters present in its card context
@@ -164,20 +208,21 @@ export function buildEntityConceptGraph(cards, lexicon) {
     }
   }
 
-  const graph = { ownerToTitles, ownerToCues, ownerAliases, titleToClusters };
-  if (Array.isArray(cards)) graphCache.set(cards, graph);
+  const graph = { ownerToTitles, ownerToCues, ownerAliases, titleToClusters, entityOriginFloor };
+  graphLru.set(cacheKey, graph);
+  if (graphLru.size > 4) graphLru.delete(graphLru.keys().next().value);
   return graph;
 }
 
 /**
  * Expand a user query into structured multi-signal facets:
- * - ownerAnchors: specific people/clans/factions mentioned
+ * - ownerAnchors: specific people/clans/factions mentioned (excluding casual off-stage mentions!)
  * - conceptTerms: expanded concept cluster terms
  * - associatedTitles: proper titles (《...》) linked in the archive to owner + concept
- * - ownerConceptPairs: explicit (owner, conceptCluster) pairs like ("霜月", 功法簇)
+ * - ownerConceptPairs: explicit (owner, conceptCluster) pairs like (家族/组织/人物, 概念簇)
  * - rareQueryTerms: substantive 2+ char terms from the query
  */
-export function expandConceptualQuery(query, lexicon, graph) {
+export function expandConceptualQuery(query, lexicon, graph, { excludedOwners = new Set(), excludedTerms = new Set() } = {}) {
   const cleanQuery = stripNonStoryRpgBlocks(String(query ?? ''), { stripBilingual: true });
   const folded = foldName(cleanQuery);
   const ownerAnchors = new Set();
@@ -185,6 +230,11 @@ export function expandConceptualQuery(query, lexicon, graph) {
   const conceptTerms = new Set();
   const ownerConceptPairs = [];
   const associatedTitles = new Set();
+
+  const isExcludedOwner = name => {
+    const k = foldName(name);
+    return excludedOwners.has(k) || excludedTerms.has(k);
+  };
 
   // 1. Detect concept terms directly present in query
   for (const [term, clusterIds] of TERM_TO_CLUSTERS.entries()) {
@@ -196,11 +246,11 @@ export function expandConceptualQuery(query, lexicon, graph) {
     }
   }
 
-  // 2. Detect possessive / clan-owner phrases: "霜月家的功法", "月见里家的拜帖", "小森的情报"
+  // 2. Detect possessive / owner-concept phrases: "XX家的功法", "XX公司的协议", "XX留下的遗物"
   for (const m of cleanQuery.matchAll(POSSESSIVE_CONCEPT_RE)) {
     const rawOwner = foldName(m[1].replace(/家$/u, ''));
     const rawConcept = foldName(m[2].replace(/(?:是怎么.*|是什么.*|如何.*|怎样.*|在哪.*|有哪.*|到底.*|究竟.*|吗|呢|呀|啊)$/u, ''));
-    if (rawOwner.length < 2 || !rawConcept || STOP_QUERY_WORDS.has(rawOwner)) continue;
+    if (rawOwner.length < 2 || !rawConcept || STOP_QUERY_WORDS.has(rawOwner) || isExcludedOwner(rawOwner)) continue;
     ownerAnchors.add(rawOwner);
     const expandedOwners = new Set([rawOwner, `${rawOwner}家`]);
     for (const canon of graph.ownerAliases.get(rawOwner) ?? []) expandedOwners.add(canon);
@@ -227,24 +277,30 @@ export function expandConceptualQuery(query, lexicon, graph) {
     });
   }
 
-  // 3. Also harvest dictionary-matched owners and look up their archive-associated titles
+  // 3. Also harvest dictionary-matched owners (SKIP casual off-stage people!)
   const dictHit = dictionaryQuery(cleanQuery, lexicon, { expandTopics: false });
+  const dictEntityTerms = new Set();
   for (const term of dictHit.terms ?? []) {
     const root = foldName(term.name);
+    if (isExcludedOwner(root)) continue;
+    dictEntityTerms.add(root);
     ownerAnchors.add(root);
-    if (/^[\u4e00-\u9fff]{3,4}$/u.test(root)) ownerAnchors.add(root.slice(0, 2));
+    if (/^[\u4e00-\u9fff]{3,4}$/u.test(root)) {
+      const prefix2 = root.slice(0, 2);
+      if (!isExcludedOwner(prefix2)) ownerAnchors.add(prefix2);
+    }
   }
   for (const m of cleanQuery.matchAll(/([\u4e00-\u9fff]{2,3})家/gu)) {
-    ownerAnchors.add(foldName(m[1]));
+    const root = foldName(m[1]);
+    if (!isExcludedOwner(root)) ownerAnchors.add(root);
   }
 
-  // Link owner anchors to archive-discovered proper titles (e.g. 霜月 -> 霜天一气·宗家正传)
-  // Rank titles by direct owner-root overlap + direct concept-term overlap so exact
-  // domain titles (《霜天一气·宗家正传》) outrank incidental same-day titles (《早春赋》).
+  // Link owner anchors to archive-discovered proper titles (ONLY when concept/possessive query is active!)
   const pairOwnerRoots = new Set(ownerConceptPairs.flatMap(p => [p.rawOwner, ...p.owners]));
-  const targetOwners = pairOwnerRoots.size ? [...pairOwnerRoots] : [...ownerAnchors];
+  const targetOwners = pairOwnerRoots.size ? [...pairOwnerRoots] : (conceptClusterIds.size ? [...ownerAnchors] : []);
   const scoredTitles = new Map();
   for (const owner of targetOwners) {
+    if (isExcludedOwner(owner)) continue;
     const titleCounts = graph.ownerToTitles.get(owner);
     if (!titleCounts) continue;
     for (const [title, count] of titleCounts.entries()) {
@@ -261,16 +317,59 @@ export function expandConceptualQuery(query, lexicon, graph) {
   const rankedTitles = [...scoredTitles.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
   for (const [title] of rankedTitles) associatedTitles.add(title);
 
-  // 4. Substantive query tokens (2+ chars, excluding stop words)
-  const rareQueryTerms = [...new Set(
-    tokenizeChinese(cleanQuery).filter(t => [...t].length >= 2 && !STOP_QUERY_WORDS.has(t))
-  )];
+  // Also capture explicit 《titles》 or known archive titles mentioned directly in the query
+  const explicitTitleRoots = new Set();
+  for (const m of cleanQuery.matchAll(BOOK_TITLE_RE)) {
+    const t = foldName(m[1].trim());
+    if (t.length >= 2) {
+      associatedTitles.add(t);
+      explicitTitleRoots.add(titleFamilyRoot(t));
+    }
+  }
+  // Check if query text directly names any known archive title root (even without 《》)
+  for (const knownTitle of graph.entityOriginFloor.keys()) {
+    if (knownTitle.length >= 3 && folded.includes(knownTitle) && !isExcludedOwner(knownTitle)) {
+      associatedTitles.add(knownTitle);
+      explicitTitleRoots.add(titleFamilyRoot(knownTitle));
+    }
+  }
+
+  // 4. Substantive query tokens: mask stop-words & casual mentions to whitespace BEFORE sliding n-grams
+  // so cross-boundary junk like "后继续", "转回", "作的时" is never generated!
+  const isCasualOverlap = tok => {
+    if (excludedTerms.has(tok)) return true;
+    for (const ex of excludedTerms) {
+      if (ex.length >= 2 && (tok.includes(ex) || ex.includes(tok))) return true;
+    }
+    return false;
+  };
+  let maskedForNgrams = cleanQuery;
+  for (const ex of [...excludedTerms].sort((a, b) => b.length - a.length)) {
+    if (ex.length >= 2) maskedForNgrams = maskedForNgrams.split(ex).join(' ');
+  }
+  for (const sw of STOP_WORDS_BY_LEN) {
+    if (maskedForNgrams.includes(sw)) maskedForNgrams = maskedForNgrams.split(sw).join(' ');
+  }
+  const keepToken = t => {
+    if ([...t].length < 2) return false;
+    if (STOP_QUERY_WORDS.has(t)) return false;
+    if (isCasualOverlap(t)) return false;
+    if (dictEntityTerms.has(t) || conceptTerms.has(t) || associatedTitles.has(t)) return true;
+    if (GLUE_PARTICLE_RE.test(t)) return false;
+    return true;
+  };
+  const rareQueryTerms = [...new Set([
+    ...dictEntityTerms,
+    ...tokenizeChinese(maskedForNgrams).filter(keepToken),
+  ])].filter(t => !isCasualOverlap(t) && !STOP_QUERY_WORDS.has(t));
 
   return {
     cleanQuery,
     ownerAnchors: [...ownerAnchors],
+    dictEntityTerms: [...dictEntityTerms],
     conceptTerms: [...conceptTerms],
     associatedTitles: [...associatedTitles],
+    explicitTitleRoots: [...explicitTitleRoots],
     ownerConceptPairs,
     rareQueryTerms,
     dictHit,
@@ -298,6 +397,23 @@ function cardTimeText(card) {
   return narrativeText(t.occurredAt ?? t.actualAt ?? t.plannedFor ?? t.assertedAt ?? t).trim();
 }
 
+const LEGACY_REL_PREFIX_RE = /^(?:[^：:\n]{1,40}[：:]\s*)?(?:相处边界|双方确认|单方表达|对方回应|共同经历|关系变化|单向试探|已确认|待确认)\s*(?:[\n：:]\s*)?/u;
+
+function cleanRelMilestone(row) {
+  const stage = String(row.stage ?? '').trim();
+  if (stage) return stage;
+  let body = String(row.description ?? '').replace(LEGACY_REL_PREFIX_RE, '').replace(/\s+/g, ' ').trim();
+  if (body.length <= 42) return body;
+  const cut = body.slice(0, 44);
+  const punc = Math.max(cut.lastIndexOf('；'), cut.lastIndexOf('，'), cut.lastIndexOf('。'));
+  return punc >= 16 ? cut.slice(0, punc).trim() : `${cut.slice(0, 40).trim()}…`;
+}
+
+function cleanRelLatest(row) {
+  const raw = String(row.description ?? '').replace(LEGACY_REL_PREFIX_RE, '').replace(/\s+/g, ' ').trim();
+  return raw.length > 260 ? `${raw.slice(0, 260).trimEnd()}…` : raw;
+}
+
 function buildRelationshipChains(cards, activePeopleSet, canonical) {
   const relCards = (cards ?? []).filter(c => c.category === 'relationshipChanges' && !['retracted', 'superseded'].includes(c.lifecycleState));
   const groups = new Map();
@@ -323,16 +439,15 @@ function buildRelationshipChains(cards, activePeopleSet, canonical) {
       : ordered;
     const chainParts = [];
     for (const row of milestones) {
-      const label = String(row.stage ?? '').trim() ||
-        String(row.description ?? '').replace(/^[^：:]+[：:]\s*/u, '').slice(0, 48).trim();
+      const label = cleanRelMilestone(row);
       if (label && chainParts.at(-1) !== label) chainParts.push(label);
     }
-    const latestDesc = String(latestRow.description ?? '').trim();
+    const latestDesc = cleanRelLatest(latestRow);
     const knownBy = [...new Set(ordered.slice(-2).flatMap(extractKnownBy))];
     out.push({
       pair: g.pair,
       chain: chainParts.length > 1 ? chainParts.join(' → ') : '',
-      latest: latestDesc.length > 260 ? `${latestDesc.slice(0, 260).trimEnd()}…` : latestDesc,
+      latest: latestDesc,
       knownBy: knownBy.length ? knownBy : [...g.pair],
       relevance,
       lastFloor: cardMaxFloor(latestRow),
@@ -344,7 +459,7 @@ function buildRelationshipChains(cards, activePeopleSet, canonical) {
   return out.sort((a, b) => b.relevance - a.relevance || b.lastFloor - a.lastFloor);
 }
 
-function buildActiveThreads(cards, activePeopleSet, queryTerms, canonical) {
+function buildActiveThreads(cards, activePeopleSet, queryTerms, canonical, { warmCutoff = 0 } = {}) {
   const rows = (cards ?? []).filter(c => c.category === 'commitmentChanges' && !['retracted', 'superseded'].includes(c.lifecycleState));
   const byTitle = new Map();
   for (const c of rows) {
@@ -365,6 +480,11 @@ function buildActiveThreads(cards, activePeopleSet, queryTerms, canonical) {
     const personHits = participants.filter(p => activePeopleSet.has(foldName(p))).length;
     const blob = foldName(`${title} ${record.content ?? record.description ?? ''}`);
     const topicHits = queryTerms.filter(t => blob.includes(t)).length;
+    const isNative = record.memo2Version === 2;
+    const isRecent = warmCutoff <= 0 || floor >= warmCutoff;
+    // Legacy 1.x commitments were never closed on completion; skip ancient unqueried legacy threads
+    if (!isNative && !isRecent && topicHits === 0 && personHits === 0) continue;
+    const recencyBonus = isNative ? 8 : (isRecent ? 5 : -3);
     active.push({
       id: record.id,
       title,
@@ -372,7 +492,7 @@ function buildActiveThreads(cards, activePeopleSet, queryTerms, canonical) {
       participants,
       content: String(record.content ?? record.description ?? '').slice(0, 220),
       knownBy: extractKnownBy(record),
-      score: personHits * 4 + topicHits * 3 + (record.memo2Version === 2 ? 2 : 0),
+      score: personHits * 3 + topicHits * 4 + recencyBonus,
       floor,
       record,
     });
@@ -441,7 +561,7 @@ function buildDiyRecallItems(cards, customModules, activePeopleSet, queryTerms, 
 /**
  * Multi-signal weighted scoring for Cold (>100 rounds) and Focus Archive cards.
  * Combines:
- *  1. Owner+Concept Co-occurrence & Auto-discovered Associated Titles ("霜月家的功法" -> 霜天一气正传)
+ *  1. Owner+Concept Co-occurrence & Auto-discovered Associated Titles (e.g. owner+concept -> archive proper noun)
  *  2. Field-Tier Weights (searchCues 2.4x > title 1.8x > location/entities 1.5x > body 1.0x)
  *  3. IDF High-Frequency Character Damping (prevents 300-floor protagonist explosion)
  *  4. Focus Archive Priority Boost (2.2x)
@@ -451,6 +571,7 @@ async function scoreColdAndFocusCandidates({
   coldCards,
   focusCards,
   expansion,
+  graph,
   lexicon,
   index,
   vectorAdapter,
@@ -469,6 +590,8 @@ async function scoreColdAndFocusCandidates({
   const termDf = new Map();
   const personEntries = (lexicon?.entries ?? []).filter(e => !e.disabled && e.kind === '人物');
   const personNameSet = new Set(personEntries.flatMap(e => [e.name, ...(e.aliases ?? [])]).map(foldName).filter(n => n.length >= 2));
+  const dictEntitySet = new Set(expansion.dictEntityTerms ?? []);
+  const conceptTermSet = new Set(expansion.conceptTerms ?? []);
   const casualTermSet = new Set();
   for (const e of personEntries) {
     if (casualPeople.has(foldName(e.name))) {
@@ -496,6 +619,7 @@ async function scoreColdAndFocusCandidates({
   // Non-person substantive terms from query
   const topicTerms = expansion.rareQueryTerms.filter(t => !personNameSet.has(t));
   const queryHasExplicitTopic = topicTerms.length > 0 || expansion.ownerConceptPairs.length > 0 || expansion.conceptTerms.length > 0;
+  const originMap = graph?.entityOriginFloor ?? new Map();
 
   // Optional online vector / rerank fusion via existing retrieveMemories when available
   const vectorScores = new Map();
@@ -546,48 +670,74 @@ async function scoreColdAndFocusCandidates({
   for (const card of allSearchable) {
     const isFocus = Boolean(card.isFocusArchive);
     const cuesText = foldName([...(card.searchCues ?? []), ...(card.tags ?? [])].join(' '));
-    const titleText = foldName(card.title ?? '');
+    const rawTitle = String(card.title ?? '');
+    const titleText = foldName(rawTitle);
     const locText = foldName(String(card.location ?? ''));
-    const bodyText = foldName(`${card.description ?? ''} ${card.recallSummary ?? ''} ${card.aftermath ?? ''}`);
+    const rawBody = `${card.description ?? ''} ${card.recallSummary ?? ''} ${card.aftermath ?? ''}`;
+    const bodyText = foldName(rawBody);
     const actorList = (card.participants ?? []).map(foldName);
     const fullText = `${titleText} ${cuesText} ${locText} ${bodyText} ${actorList.join(' ')}`;
+    const cardFloor = cardMinFloor(card);
 
     let score = 0;
     let hasSubstantiveSignal = false;
+    let isOriginEvent = false;
     const reasons = [];
+    const facets = new Set();
 
-    // Signal 1: Explicit Owner + Concept Co-occurrence ("霜月家的功法" -> 霜天一气正传)
-    for (const pair of expansion.ownerConceptPairs) {
+    // Signal 1: Explicit Owner + Concept Co-occurrence ("X家的Y" -> associated factual events)
+    for (const [pIdx, pair] of expansion.ownerConceptPairs.entries()) {
       const hitsOwner = pair.owners.some(o => fullText.includes(o));
       const hitsConcept = pair.conceptTerms.some(ct => fullText.includes(ct));
-      const hitsAssociatedTitle = expansion.associatedTitles.some(t => fullText.includes(t));
-      if (hitsOwner && (hitsConcept || hitsAssociatedTitle)) {
+      const ownerTitles = expansion.associatedTitles.filter(t =>
+        [...pair.rawOwner.slice(0, 2)].some(ch => t.includes(ch)) || (graph?.ownerToTitles?.get(pair.rawOwner)?.has(t))
+      );
+      const hitsOwnerTitle = ownerTitles.some(t => fullText.includes(t));
+      if (hitsOwner && (hitsConcept || hitsOwnerTitle)) {
+        score += hitsOwnerTitle ? 5.6 : 4.2;
+        hasSubstantiveSignal = true;
+        facets.add(`ownerPair:${pIdx}`);
+        reasons.push(`归属概念共现:${pair.rawOwner}+${pair.rawConcept}`);
+      } else if (hitsOwnerTitle && hitsConcept) {
         score += 4.2;
         hasSubstantiveSignal = true;
-        reasons.push(`归属概念共现:${pair.rawOwner}+${pair.rawConcept}`);
-      } else if (hitsAssociatedTitle && hitsConcept) {
-        score += 3.8;
-        hasSubstantiveSignal = true;
-        reasons.push(`关联专名+概念`);
+        facets.add(`ownerPair:${pIdx}`);
+        reasons.push(`归属专名+概念:${pair.rawOwner}`);
       }
     }
 
-    // Signal 2: Auto-discovered Archive Associated Proper Titles (e.g., 霜天一气·宗家正传)
+    // Signal 2: Auto-discovered Archive Associated Proper Titles (DEDUPLICATED by title family root!)
+    const bestTitleByRoot = new Map();
     for (const [tIdx, title] of expansion.associatedTitles.entries()) {
-      const rankBoost = tIdx === 0 ? 1.45 : tIdx === 1 ? 1.2 : 0.9;
+      const root = titleFamilyRoot(title);
+      const rankBoost = tIdx === 0 ? 1.35 : tIdx === 1 ? 1.15 : 0.95;
+      let pts = 0;
+      let label = '';
       if (cuesText.includes(title) || titleText.includes(title)) {
-        score += 4.2 * rankBoost;
-        hasSubstantiveSignal = true;
-        reasons.push(`关联专名:${title}`);
+        pts = 4.2 * rankBoost;
+        label = `关联专名:${title}`;
       } else if (bodyText.includes(title)) {
-        score += 3.0 * rankBoost;
-        hasSubstantiveSignal = true;
-        reasons.push(`正文关联专名:${title}`);
+        pts = 2.8 * rankBoost;
+        label = `正文关联专名:${title}`;
+      }
+      if (pts > 0) {
+        const originF = originMap.get(title) ?? originMap.get(root);
+        if (originF !== undefined && cardFloor >= 0 && cardFloor <= originF + 5) isOriginEvent = true;
+        const prev = bestTitleByRoot.get(root);
+        if (!prev || pts > prev.pts) bestTitleByRoot.set(root, { pts, label, root });
       }
     }
+    for (const hit of bestTitleByRoot.values()) {
+      score += hit.pts;
+      hasSubstantiveSignal = true;
+      facets.add(`title:${hit.root}`);
+      reasons.push(hit.label);
+    }
 
-    // Signal 3: Field-Tier Weighted Query Term Hits with IDF Rarity + High-Freq Person Damping
+    // Signal 3: Field-Tier Weighted Query Term Hits with IDF Rarity + High-Freq Person & Generic Bigram Guard
     let rareTermHits = 0;
+    let strongTermHits = 0;
+    let titleOrCueTermHits = 0;
     let dampedPersonHits = 0;
     for (const term of expansion.rareQueryTerms) {
       const inCue = cuesText.includes(term);
@@ -604,18 +754,38 @@ async function scoreColdAndFocusCandidates({
       }
 
       const df = termDf.get(term) ?? 1;
+      const isDictEntity = dictEntitySet.has(term);
+      const isConcept = conceptTermSet.has(term);
+      const isRarePerson = personNameSet.has(term);
+      const charLen = [...term].length;
+      const isGenericBodyBigram = !isDictEntity && !isConcept && !isRarePerson && charLen <= 2 && !inTitle && !inCue && (df > Math.max(8, corpusSize * 0.04));
+      if (isGenericBodyBigram) {
+        // Common 2-char conversational bigram in body text only adds tiny tie-break, NEVER rescues unrelated cold cards!
+        score += 0.25;
+        continue;
+      }
+
       const idf = Math.log(1 + (corpusSize - df + 0.5) / (df + 0.5));
       const idfFactor = Math.min(2.8, Math.max(0.5, idf * 0.65));
       let tierMult = 1.0;
       if (inCue) tierMult = 2.4;
-      else if (inTitle) tierMult = 1.8;
+      else if (inTitle) tierMult = 1.85;
       else if (inLoc) tierMult = 1.5;
 
-      const isRarePerson = personNameSet.has(term);
-      const personFactor = isRarePerson ? 0.85 : 1.0;
-      score += tierMult * idfFactor * personFactor;
+      const personFactor = isRarePerson ? 0.9 : 1.0;
+      const delta = tierMult * idfFactor * personFactor;
+      score += delta;
       rareTermHits++;
-      if (!isRarePerson || historyIntent || !queryHasExplicitTopic) {
+      if (inTitle || inCue || inLoc) titleOrCueTermHits++;
+      if (isDictEntity || isRarePerson || isConcept || charLen >= 3 || df <= Math.max(6, corpusSize * 0.03)) {
+        strongTermHits++;
+      }
+      if (isDictEntity || isRarePerson) {
+        facets.add(`entity:${term}`);
+        const originF = originMap.get(term);
+        if (originF !== undefined && cardFloor >= 0 && cardFloor <= originF + 5) isOriginEvent = true;
+      }
+      if (isDictEntity || isConcept || (isRarePerson && (historyIntent || !queryHasExplicitTopic)) || (strongTermHits >= 2) || (strongTermHits >= 1 && (inTitle || inCue || charLen >= 3))) {
         hasSubstantiveSignal = true;
       }
     }
@@ -649,7 +819,27 @@ async function scoreColdAndFocusCandidates({
       if (rr >= 0.35) hasSubstantiveSignal = true;
     }
 
-    // Signal 6: Focus Archive priority boost & pinned guarantee
+    // Signal 6: Structural Factual-Anchor Event Salience (100% Genre-Agnostic!)
+    // Origin event (earliest appearance of queried item/title/entity) & multi-actor factual
+    // transition events (who gave/received/revealed/agreed/conflicted) outrank solo routine logs
+    // structurally — works identically across sci-fi, fantasy, detective, modern, and martial stories!
+    if (!isFocus && score > 0 && card.category === 'events') {
+      const multiActor = actorList.length >= 2;
+      const titleHasAnchor = FACTUAL_ANCHOR_RE.test(rawTitle);
+      const bodyHasAnchor = FACTUAL_ANCHOR_RE.test(rawBody.slice(0, 320));
+      if (isOriginEvent) {
+        score *= 1.45;
+        reasons.push('起源锚点事件');
+      } else if (multiActor && (titleHasAnchor || bodyHasAnchor)) {
+        score *= 1.32;
+        if (!reasons.length) reasons.push('多人事实锚点');
+      } else if (!multiActor && !titleHasAnchor) {
+        // Pure structural solo non-origin damping (no card/genre-specific word list!)
+        score *= 0.55;
+      }
+    }
+
+    // Signal 7: Focus Archive priority boost & pinned guarantee
     if (isFocus) {
       if (card.pinned) {
         score = Math.max(score * 2.2, 100);
@@ -662,10 +852,11 @@ async function scoreColdAndFocusCandidates({
     // Prefer rich micro summaries slightly over macro overviews in cold lookup
     if (!isFocus && card.summaryTier === 'micro') score *= 1.15;
 
-    // Gate: block pure high-frequency protagonist-only hits (anti-300-floor explosion!)
+    // Strict Zero-Noise Cold Gate: block OOC / chitchat / protagonist-only false positives!
     const hasHighValueSignal = expansion.ownerConceptPairs.length > 0 || expansion.associatedTitles.length > 0 || historyIntent;
-    const minThreshold = isFocus ? 1.5 : (hasHighValueSignal ? 2.0 : 2.9);
-    if (!isFocus && !hasSubstantiveSignal && dampedPersonHits > 0 && rareTermHits === 0) continue;
+    const minThreshold = isFocus ? 1.5 : (hasHighValueSignal ? 2.6 : 3.8);
+    if (!isFocus && !hasSubstantiveSignal) continue;
+    if (!isFocus && !hasHighValueSignal && strongTermHits === 0 && !Number.isFinite(vec) && !Number.isFinite(rr)) continue;
     if (!card.pinned && score < minThreshold) continue;
 
     scored.push({
@@ -675,6 +866,7 @@ async function scoreColdAndFocusCandidates({
       vectorScore: vec ?? null,
       rerankScore: rr ?? null,
       reasons,
+      facets: [...facets],
       isFocus,
     });
   }
@@ -683,21 +875,54 @@ async function scoreColdAndFocusCandidates({
 
   const focusHits = scored.filter(s => s.isFocus).slice(0, 4);
 
-  // Per-person diversity cap on cold hits to prevent one character flooding all slots
-  const coldHits = [];
-  const personCounts = new Map();
+  // Multi-Facet Balanced Selection + Per-Person Diversity Cap
+  // Ensures multi-topic queries (e.g. Owner+Concept A & Explicit Title B, or Person A & Person B)
+  // get balanced coverage across all facets instead of one facet hogging all 8 slots.
+  const coldPoolScored = scored.filter(s => !s.isFocus);
   const maxColdItems = Math.max(4, Math.min(12, settings.coldRecallLimit ?? 8));
-  for (const item of scored) {
-    if (item.isFocus) continue;
-    if (coldHits.length >= maxColdItems) break;
+  const coldHits = [];
+  const pickedIds = new Set();
+  const personCounts = new Map();
+
+  const canPick = item => {
+    if (pickedIds.has(item.card.id)) return false;
     const primaryActor = foldName((item.card.participants ?? [])[0] ?? '');
     if (!historyIntent && primaryActor && isHighFreqPerson(primaryActor)) {
       const used = personCounts.get(primaryActor) ?? 0;
-      if (used >= 3 && item.score < 5.5) continue;
-      personCounts.set(primaryActor, used + 1);
+      if (used >= 3 && item.score < 6.5) return false;
     }
+    return true;
+  };
+  const commitPick = item => {
+    pickedIds.add(item.card.id);
+    const primaryActor = foldName((item.card.participants ?? [])[0] ?? '');
+    if (primaryActor) personCounts.set(primaryActor, (personCounts.get(primaryActor) ?? 0) + 1);
     coldHits.push(item);
+  };
+
+  // Discover distinct facets present in candidates
+  const facetBuckets = new Map();
+  for (const item of coldPoolScored) {
+    for (const f of item.facets ?? []) {
+      if (!facetBuckets.has(f)) facetBuckets.set(f, []);
+      facetBuckets.get(f).push(item);
+    }
   }
+  if (facetBuckets.size >= 2) {
+    const keys = [...facetBuckets.keys()];
+    for (let round = 0; round < 3 && coldHits.length < maxColdItems; round++) {
+      for (const k of keys) {
+        if (coldHits.length >= maxColdItems) break;
+        const cand = facetBuckets.get(k).find(canPick);
+        if (cand) commitPick(cand);
+      }
+    }
+  }
+  for (const item of coldPoolScored) {
+    if (coldHits.length >= maxColdItems) break;
+    if (canPick(item)) commitPick(item);
+  }
+  coldHits.sort((a, b) => b.score - a.score || cardMaxFloor(b.card) - cardMaxFloor(a.card));
 
   return { focusHits, coldHits, trace: { vector: vectorTrace, rerank: rerankTrace } };
 }
@@ -740,25 +965,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
   const sceneSignals = extractSceneSignals(cleanedScene, lexicon, dossierPeople, cleanedFocusQuery);
   const historyIntent = memoryHistoryIntent(cleanedFocusQuery);
 
-  // Build Entity-Concept Graph & Conceptual Query Expansion
-  const graph = buildEntityConceptGraph(activeCards, lexicon);
-  const expansion = expandConceptualQuery(cleanedFocusQuery, lexicon, graph);
-
-  // Pronoun / short follow-up carry-over: if the user's message has no explicit entity/title
-  // ("他当年是怎么参透的？"), carry over explicitly discussed people & 《titles》 from prior scene.
-  const hasPronounRef = /[他她它那这]|刚才|当年|上次|之前|后来/u.test(cleanedFocusQuery);
-  if (cleanedScene && hasPronounRef && !(expansion.dictHit.terms?.length) && !expansion.associatedTitles.length) {
-    for (const p of sceneSignals.discussedPeople ?? []) {
-      const k = foldName(canonical(p));
-      if (k.length >= 2 && !expansion.rareQueryTerms.includes(k)) expansion.rareQueryTerms.push(k);
-    }
-    for (const m of cleanedScene.matchAll(BOOK_TITLE_RE)) {
-      const t = foldName(m[1].trim());
-      if (t.length >= 2 && !expansion.associatedTitles.includes(t)) expansion.associatedTitles.push(t);
-    }
-  }
-
-  // Determine on-stage / active people (present + directly mentioned in focus query)
+  // Determine on-stage / active people & quarantine casual off-stage mentions BEFORE conceptual expansion!
   const activePeople = new Set();
   const presentPeople = new Set();
   const casualPeople = new Set();
@@ -770,12 +977,56 @@ export async function recallMemoryMemo2(cards, query, settings, {
   for (const p of [...(sceneSignals.discussedPeople ?? []), ...dossierPeople]) {
     activePeople.add(foldName(canonical(p)));
   }
-  for (const term of expansion.dictHit.terms ?? []) {
+  const preDictHit = dictionaryQuery(cleanedFocusQuery, lexicon, { expandTopics: false });
+  for (const term of preDictHit.terms ?? []) {
     const entry = (lexicon.entries ?? []).find(e => !e.disabled && e.name === term.name);
     if (entry?.kind === '人物') {
       const role = classifyPersonIntent(entry.name, entry.aliases ?? [], cleanedFocusQuery, presentPeople);
       if (role !== 'casual' || presentPeople.size === 0) activePeople.add(foldName(entry.name));
       else casualPeople.add(foldName(entry.name));
+    }
+  }
+  // Collect all substrings of casual off-stage people (not shared by any active person!) so 2-char bigrams cannot leak
+  const activeSubstrings = new Set();
+  for (const ap of activePeople) {
+    for (let i = 0; i <= ap.length - 2; i++) activeSubstrings.add(ap.slice(i, i + 2));
+  }
+  const excludedCasualTerms = new Set();
+  for (const entry of lexicon.entries ?? []) {
+    if (entry.disabled || entry.kind !== '人物') continue;
+    const canon = foldName(entry.name);
+    if (!casualPeople.has(canon)) continue;
+    for (const alias of [canon, ...(entry.aliases ?? []).map(foldName)]) {
+      if (alias.length < 2) continue;
+      excludedCasualTerms.add(alias);
+      for (let i = 0; i <= alias.length - 2; i++) {
+        const bg = alias.slice(i, i + 2);
+        if (!activeSubstrings.has(bg)) excludedCasualTerms.add(bg);
+      }
+    }
+  }
+
+  // Build Entity-Concept Graph & Conceptual Query Expansion (casual off-stage mentions quarantined!)
+  const graph = buildEntityConceptGraph(activeCards, lexicon);
+  const expansion = expandConceptualQuery(cleanedFocusQuery, lexicon, graph, {
+    excludedOwners: casualPeople,
+    excludedTerms: excludedCasualTerms,
+  });
+
+  // Pronoun / short follow-up carry-over: if the user's message has no explicit entity/title
+  // ("他当年是怎么参透的？"), carry over explicitly discussed people & 《titles》 from prior scene.
+  const hasPronounRef = /[他她它那这]|刚才|当年|上次|之前|后来/u.test(cleanedFocusQuery);
+  if (cleanedScene && hasPronounRef && !(expansion.dictEntityTerms?.length) && !expansion.associatedTitles.length) {
+    for (const p of sceneSignals.discussedPeople ?? []) {
+      const k = foldName(canonical(p));
+      if (k.length >= 2 && !casualPeople.has(k) && !expansion.rareQueryTerms.includes(k)) {
+        expansion.rareQueryTerms.push(k);
+        expansion.dictEntityTerms.push(k);
+      }
+    }
+    for (const m of cleanedScene.matchAll(BOOK_TITLE_RE)) {
+      const t = foldName(m[1].trim());
+      if (t.length >= 2 && !expansion.associatedTitles.includes(t)) expansion.associatedTitles.push(t);
     }
   }
 
@@ -885,7 +1136,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
 
   // --- TIER 2: ACTIVE RELATIONSHIPS (with knownBy!), THREADS, DIY & CLEAN CORE FACTS ---
   const allRelChains = buildRelationshipChains(activeCards, activePeople, canonical);
-  const allActiveThreads = buildActiveThreads(activeCards, activePeople, expansion.rareQueryTerms, canonical);
+  const allActiveThreads = buildActiveThreads(activeCards, activePeople, expansion.rareQueryTerms, canonical, { warmCutoff });
   const allDiyItems = buildDiyRecallItems(activeCards, customModules, activePeople, expansion.rareQueryTerms, canonical);
 
   // Clean legacy core facts for active people (auto-folds 249 chaotic legacy fields!)
@@ -952,7 +1203,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
   }
 
   // Collect standalone anti-spoiler epistemic redlines (explicitly_unaware / mistaken)
-  // for active on-stage characters so legacy 1.x guard awareness never drops.
+  // anchored to recent Warm/Hot window OR explicitly queried topics (eliminates ancient contradicted guards!).
   const epistemicGuards = [];
   const seenGuardKeys = new Set();
   for (const c of activeCards) {
@@ -963,7 +1214,13 @@ export async function recallMemoryMemo2(cards, query, settings, {
     if (!who || !activePeople.has(foldName(who))) continue;
     const fact = narrativeText(c.knowledge ?? c.fact ?? c.content ?? c.description).trim();
     if (!fact) continue;
-    const dedupe = `${foldName(who)}|${status}|${foldName(fact)}`;
+    const floor = cardMaxFloor(c);
+    const factFold = foldName(fact);
+    const queryMatchesGuard = expansion.rareQueryTerms.some(t => !activePeople.has(t) && factFold.includes(t))
+      || expansion.associatedTitles.some(t => factFold.includes(t));
+    // Skip stale ancient unawareness from hundreds of floors ago unless directly relevant to current query!
+    if (warmCutoff > 0 && floor >= 0 && floor < warmCutoff && !queryMatchesGuard) continue;
+    const dedupe = `${foldName(who)}|${status}|${factFold}`;
     if (seenGuardKeys.has(dedupe)) continue;
     seenGuardKeys.add(dedupe);
     const tag = status === 'mistaken' ? '误以为' : '明确不知情';
@@ -971,12 +1228,13 @@ export async function recallMemoryMemo2(cards, query, settings, {
       id: c.id,
       card: c,
       text: `${who}（${tag}）：${fact.slice(0, 160)}`,
-      floor: cardMaxFloor(c),
+      floor,
+      queryHit: queryMatchesGuard ? 1 : 0,
       importance: c.importanceLevel ?? 3,
     });
   }
-  epistemicGuards.sort((a, b) => b.importance - a.importance || b.floor - a.floor);
-  const chosenGuards = epistemicGuards.slice(0, 6);
+  epistemicGuards.sort((a, b) => b.queryHit - a.queryHit || b.floor - a.floor || b.importance - a.importance);
+  const chosenGuards = epistemicGuards.slice(0, 5);
 
   // --- TIER 3 & PRIORITY 0: COLD MULTI-SIGNAL WEIGHTED RECALL + FOCUS ARCHIVES ---
   const coldPool = [
@@ -997,6 +1255,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
     coldCards: coldPool,
     focusCards,
     expansion,
+    graph,
     lexicon,
     index,
     vectorAdapter,
@@ -1115,6 +1374,8 @@ export async function recallMemoryMemo2(cards, query, settings, {
       rerank: onlineTrace.rerank,
       anchorFloor: latestSummarizedFloor,
       windows: { hotCutoff, warmCutoff, latestSummarizedFloor },
+      activePeople: [...activePeople],
+      casualPeople: [...casualPeople],
       counts: {
         focus: chosenFocus.length,
         hot: chosenHot.length,
@@ -1123,6 +1384,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
         diy: chosenDiy.length,
         threads: chosenThreads.length,
         facts: chosenFacts.length,
+        guards: chosenGuards.length,
         cold: chosenCold.length,
       },
       conceptualExpansion: {

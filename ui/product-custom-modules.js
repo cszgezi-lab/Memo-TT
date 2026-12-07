@@ -14,7 +14,7 @@ export function customModulesHTML(){return `<details class="memo-card memo-custo
       ${field('默认更新方式','<select data-module-update-mode><option value="overwrite">覆盖式（只保留最新）</option><option value="evolve">演进式（A → B → C 脉络）</option><option value="append">追加式（保留近期条目）</option></select>')}
     </div>
     <div class="memo-grid">
-      ${field('记录对象（按人物归属时可留空表示任意出场人物）','<input data-module-subject maxlength="120" placeholder="例如：星野源，或留空自动对应人物">')}
+      ${field('记录对象（按人物归属时可留空表示任意出场人物）','<input data-module-subject maxlength="120" placeholder="例如：主角名，或留空自动对应出场人物">')}
       ${field('召回方式','<select data-module-recall-mode><option value="always">在场 / 提及常驻注入</option><option value="search">仅关键词/概念检索触发</option></select>')}
     </div>
     ${field('数据来源','<select data-module-mode><option value="summary">随日常总结自动记录（单次同批生成）</option><option value="manual">手动记录</option><option value="mvu">MVU 变量（只读）</option></select>')}

@@ -367,16 +367,18 @@ export function extractInfoGap(record) {
   return gaps.slice(0, 2).join('；');
 }
 
-// Noisy MVU/RPG counter fields in legacy 1.x archives that bloat recall unless explicitly queried
-const LEGACY_NOISY_FACT_RE = /(?:臭豆腐|销量|当日收入|摆摊现金|现金流水|收支明细|零花钱|负面情绪值|负情绪|经验值|\bxp\b|生命值|\bhp\b|\bmp\b|灵力值|法力值|内力值|体力值|饱食度|好感度数值|进度条|当前点数|剩余点数|积分余额|金币余额|账户余额明细|战利品清单|背包明细|属性面板|骰点|检定值)/iu;
+// Universal RPG/MVU numeric counter fields in legacy 1.x archives that bloat recall unless explicitly queried
+const LEGACY_NOISY_FACT_RE = /(?:当日销量|单日销量|当日收入|单日收入|收支明细|现金流水|零花钱|情绪值|好感度数值|经验值|\bxp\b|生命值|\bhp\b|\bmp\b|灵力值|法力值|内力值|体力值|精力值|饱食度|理智值|\bsan\b|进度条|当前点数|剩余点数|积分余额|金币余额|账户余额明细|战利品清单|背包明细|属性面板|骰点|检定值)/iu;
 
 const LEGACY_FIELD_SYNONYMS = [
-  [/^(?:当前)?(?:修炼|修行|修为)?(?:境界|等级|修为|实力|段位)$/u, '当前境界'],
-  [/^(?:身份|职业|社会身份|当前身份|所属势力)$/u, '身份与归属'],
+  [/^(?:当前)?(?:修炼|修行|修为|境界)?(?:境界|等级|修为|实力|段位|状态)(?:修为|状态)?$/u, '当前境界'],
+  [/^(?:身份|职业|社会身份|当前身份|所属势力|明面学籍身份)$/u, '身份与归属'],
   [/^(?:功法|核心功法|主修功法|修炼功法|武学)$/u, '核心功法'],
   [/^(?:居所|住址|当前住处|常驻地点|所在地)$/u, '常驻地点'],
-  [/^(?:身体状况|伤势|健康状态|状态)$/u, '身体状态'],
+  [/^(?:身体状况|伤势|健康状态)$/u, '身体状态'],
 ];
+
+const RPG_PAREN_GAUGE_RE = /[（(][^（）()]{0,120}(?:经验\s*\d+|生命\s*\d+\/\d+|灵力\s*\d+\/\d+|\bHP\s*\d+|\bMP\s*\d+|\bxp\s*\d+)[^（）()]*[）)]/giu;
 
 export function canonicalLegacyFieldLabel(label) {
   const clean = String(label ?? '').trim();
@@ -397,7 +399,7 @@ export function cleanLegacyCharacterFacts(factCards, { query = '', limit = 6 } =
     if (card.customModuleId) continue;
     const rawLabel = String(card.fieldLabel ?? factKey(card) ?? '').trim();
     if (!rawLabel) continue;
-    const rawVal = narrativeText(factValue(card)).trim();
+    const rawVal = narrativeText(factValue(card)).replace(RPG_PAREN_GAUGE_RE, '').trim();
     if (!rawVal || /^(?:null|undefined|unknown|未知|无)$/i.test(rawVal)) continue;
     // Skip RPG numeric counters unless explicitly asked
     const queried = rawLabel.length >= 2 && qLower.includes(rawLabel.toLocaleLowerCase());

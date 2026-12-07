@@ -161,6 +161,8 @@ export function stripProvenanceFloors(text) {
     .replace(/[（(]\s*(?:来源[:：]?\s*)?(?:第\s*\d+(?:\s*[-–—~至]\s*\d+)?\s*楼|#\s*\d+(?:\s*[-–—~]\s*#?\d+)?|MVU\s*#\d+[^）)]*)\s*[）)]/gu, '')
     .replace(/\[\s*(?:来源[:：]?\s*)?(?:第\s*\d+(?:\s*[-–—~至]\s*\d+)?\s*楼|#\s*\d+(?:\s*[-–—~]\s*#?\d+)?|批次\s*\d+)\s*\]/gu, '')
     .replace(/(?:^|\n)\s*(?:来源(?:楼层)?|楼层|批次|floorIndex|sourceFloors)\s*[:：][^\n]*/giu, '')
+    .replace(/第\s*\d{1,4}(?:\s*[-–—~至]\s*\d{1,4})?\s*楼(?:\s*[:：])?/gu, '')
+    .replace(/(?<![0-9一二三四五六七八九十零第])[1-9]\d{1,3}\s*楼(?!梯|道|顶|下|上|层|房|宇|阁|栋|号)/gu, '')
     .replace(/\b(?:floor|floorIndex)\s*[:=]\s*\d+\b/giu, '')
     .replace(/(?<![\u4e00-\u9fff0-9])#\d{1,5}(?![\u4e00-\u9fff0-9])/gu, '')
     .replace(/[ \t]{2,}/g, ' ')
@@ -646,11 +648,15 @@ export function renderRecallYaml({
   if (activeThreads.length) {
     const lines = ['进行中长期伏笔:'];
     for (const thread of activeThreads) {
-      lines.push(`  - 标题: ${stripProvenanceFloors(thread.title)}`);
+      const cleanTitle = stripProvenanceFloors(thread.title);
+      const cleanContent = stripProvenanceFloors(thread.content || '');
+      const titlePrefix = cleanTitle.replace(/…$/u, '');
+      const redundantContent = cleanContent && titlePrefix.length >= 12 && (cleanContent === cleanTitle || cleanContent.startsWith(titlePrefix));
+      lines.push(`  - 标题: ${redundantContent ? cleanContent : cleanTitle}`);
       for (const [k, v] of [
         ['状态', thread.status],
         ['相关人', thread.participants],
-        ['内容', thread.content],
+        ['内容', redundantContent ? '' : cleanContent],
         ['知情', thread.knownBy?.length ? thread.knownBy : null],
       ]) {
         const rendered = yamlField(k, v, 4);

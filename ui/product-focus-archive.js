@@ -18,7 +18,7 @@ export function focusArchiveHTML() {
         ${field('起始楼层', '<input type="number" min="0" data-focus-start placeholder="例如：401">')}
         ${field('结束楼层', '<input type="number" min="0" data-focus-end placeholder="例如：410">')}
       </div>
-      ${field('重点主题 / 关注点（选填）', '<input data-focus-topic maxlength="240" placeholder="例如：霜月宅密室授功与保密契约">')}
+      ${field('重点主题 / 关注点（选填）', '<input data-focus-topic maxlength="240" placeholder="例如：核心物证交接、关键谈判或秘密揭露">')}
       <label class="memo-field memo-toggle"><span>生成后立即置顶（每次召回必带）</span><input type="checkbox" data-focus-pin></label>
       <div class="memo-actions">
         ${button('focus-run', '生成重点精记', true)}
@@ -29,17 +29,17 @@ export function focusArchiveHTML() {
 
     <div class="memo-card" data-focus-editor hidden>
       <h4 data-focus-editor-title>新建 / 编辑重点精记</h4>
-      ${field('标题', '<input data-focus-edit-title maxlength="160" placeholder="例如：霜月宅密室对峙与功法契约">')}
+      ${field('标题', '<input data-focus-edit-title maxlength="160" placeholder="例如：档案室深夜交接与保密约定">')}
       <div class="memo-grid">
-        ${field('故事时间', '<input data-focus-edit-time maxlength="120" placeholder="例如：2025年3月14日 深夜">')}
-        ${field('地点', '<input data-focus-edit-location maxlength="160" placeholder="例如：霜月家偏院密室">')}
+        ${field('故事时间', '<input data-focus-edit-time maxlength="120" placeholder="例如：第3天 深夜">')}
+        ${field('地点', '<input data-focus-edit-location maxlength="160" placeholder="例如：旧城档案室">')}
       </div>
-      ${field('参与人（逗号分隔）', '<input data-focus-edit-participants placeholder="例如：星野源，霜月纱季">')}
-      ${field('检索线索（专名+上位概念，逗号分隔）', '<input data-focus-edit-cues placeholder="例如：霜月家功法，霜天一气正传，密室契约">')}
+      ${field('参与人（逗号分隔）', '<input data-focus-edit-participants placeholder="例如：角色甲，角色乙">')}
+      ${field('检索线索（专名+上位概念，逗号分隔）', '<input data-focus-edit-cues placeholder="例如：核心协议，机密档案，交接约定">')}
       ${field('完整经过', '<textarea rows="6" data-focus-edit-body placeholder="无损记录事件起因、博弈过程、条件与结果"></textarea>')}
-      ${field('关键原话（每行一句）', '<textarea rows="3" data-focus-edit-dialogues placeholder="霜月纱季：「……」"></textarea>')}
-      ${field('知情名单（逗号分隔，公开则填 公开）', '<input data-focus-edit-known placeholder="例如：星野源，霜月纱季">')}
-      ${field('信息差（选填）', '<input data-focus-edit-gap placeholder="例如：月见里葵尚不知晓此事">')}
+      ${field('关键原话（每行一句）', '<textarea rows="3" data-focus-edit-dialogues placeholder="角色甲：「……」"></textarea>')}
+      ${field('知情名单（逗号分隔，公开则填 公开）', '<input data-focus-edit-known placeholder="例如：角色甲，角色乙">')}
+      ${field('信息差（选填）', '<input data-focus-edit-gap placeholder="例如：角色丙尚不知晓此事">')}
       ${field('后续影响（选填）', '<textarea rows="2" data-focus-edit-aftermath placeholder="对后续关系、格局或行动的直接影响"></textarea>')}
       <label class="memo-field memo-toggle"><span>置顶（最高优常驻召回）</span><input type="checkbox" data-focus-edit-pin></label>
       <div class="memo-actions">
