@@ -116,8 +116,8 @@ async function loadSummaryApiPreset(id,{kind='summary'}={}){
    focusSummaryAuthMode:preset.settings.providerAuthMode??'bearer',
   };
   await saveApi('focusSummary',focusPatch,{keyValue:preset.key,replaceKey:true});
-  appScope.setMessage('重点精记已切换至连接预设：'+preset.name);
-  return {status:'saved',settings:clone(focusPatch),message:'重点精记已读取连接预设：'+preset.name,level:'success'};
+  appScope.setMessage('重点模型已切换至连接预设：'+preset.name);
+  return {status:'saved',settings:clone(focusPatch),message:'重点模型已读取连接预设：'+preset.name,level:'success'};
  }
  const connection=Object.fromEntries(Object.entries(preset.settings).filter(([k])=>k.startsWith('provider'))),other=Object.fromEntries(Object.entries(preset.settings).filter(([k])=>!k.startsWith('provider')));
  await saveApi('summary',connection,{keyValue:preset.key,replaceKey:true});await saveSettings(other);appScope.setMessage('已切换总结 API 连接预设：'+preset.name);return {status:'saved',settings:clone(preset.settings),message:'已读取连接预设：'+preset.name,level:'success'};

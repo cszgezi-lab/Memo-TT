@@ -33,7 +33,7 @@ import {summaryKnowledgeSources,SUMMARY_KNOWLEDGE_EVIDENCE_RULE} from './summary
 import {NARRATIVE_READING_RULE,narrativeCounters,assertNarrativeReadingContent,isNarrativeRegexConfig} from './narrative-reading.js';
 import { parseMemo2Yaml } from './memo2-yaml.js';
 import { memo2ToDraftBundle } from './memo2-schema.js';
-import { MEMO2_SUMMARY_SYSTEM_PROMPT, stripNonStoryRpgBlocks, buildSummaryStateSnapshot, formatMemo2BatchSourceMessages } from './memo2-summary.js';
+import { MEMO2_SUMMARY_SYSTEM_PROMPT, extractCleanNarrativeText, buildSummaryStateSnapshot, buildExistingEventIndex, formatMemo2BatchSourceMessages } from './memo2-summary.js';
 
 function responseStatus(response) {
   return Number(response?.status ?? response?.statusCode ?? 200);
@@ -223,7 +223,7 @@ function modelInvoker(model,{armor=null,preferBuffered=false,preferStreaming=fal
         };
         const unarmoredChars=payload.messages.reduce((n,m)=>n+m.content.length,0);
         const unarmoredSystemChars=payload.messages.filter(m=>m.role==='system').reduce((n,m)=>n+m.content.length,0);
-        payload=applySummaryArmor(payload,armor);
+        payload=applySummaryArmor(payload,armor,{task:'summary',format:'yaml'});
         Object.defineProperty(payload,'_armorInputChars',{value:payload.messages.reduce((n,m)=>n+m.content.length,0)-unarmoredChars});
         Object.defineProperty(payload,'_armorSystemChars',{value:payload.messages.filter(m=>m.role==='system').reduce((n,m)=>n+m.content.length,0)-unarmoredSystemChars});
         Object.defineProperty(payload,'_outputContract',{value:{format:'memo2-yaml-v2'}});
@@ -515,10 +515,17 @@ export class SummaryEngine {
     const outputContract = clone(SUMMARY_OUTPUT_CONTRACT);
     const wireSourceMessages = summarySources(child.sourceMessages);
     const wireBridgeMessages = summarySources(bridgeMessages);
-    let visibleSources = readingConfig ? summaryKnowledgeSources(wireSourceMessages, readingConfig) : wireSourceMessages;
-    let visibleBridge = readingConfig ? summaryKnowledgeSources(wireBridgeMessages, readingConfig) : wireBridgeMessages;
-    if (this.memo2Enabled && this.autoStripRpgBlocks && !readingConfig) {
-      const cleanMsg = m => ({ ...m, text: stripNonStoryRpgBlocks(m.text, { extraExcludedTags: this.excludedTags }) });
+    let visibleSources = readingConfig && !this.memo2Enabled ? summaryKnowledgeSources(wireSourceMessages, readingConfig) : wireSourceMessages;
+    let visibleBridge = readingConfig && !this.memo2Enabled ? summaryKnowledgeSources(wireBridgeMessages, readingConfig) : wireBridgeMessages;
+    if (this.memo2Enabled) {
+      const cleanMsg = m => ({
+        ...m,
+        text: extractCleanNarrativeText(m, {
+          narrativeExtraction: readingConfig,
+          autoStripRpgBlocks: this.autoStripRpgBlocks,
+          excludedTags: this.excludedTags,
+        }),
+      });
       visibleSources = visibleSources.map(cleanMsg);
       visibleBridge = visibleBridge.map(cleanMsg);
     }
@@ -599,26 +606,32 @@ export class SummaryEngine {
         : (writingPreset?`${PRESET_TRANSPORT_GUARD}\n${writingPreset.instructions}\n写作规则采用 rules.summaryPreset.rules；适配器输出结构仍须遵守本次 outputContract。`:makeInstructions(focusForChild, effectiveRules)),
       ...(this.memo2Enabled ? {
         memo2Payload: (() => {
+          const batchFloors = visibleSources.map(m => m?.index).filter(Number.isInteger);
+          const minBatchFloor = batchFloors.length ? Math.min(...batchFloors) : Infinity;
+          const existingEventIndex = currentOnly
+            ? { items: [], byCode: new Map(), byTitle: new Map() }
+            : buildExistingEventIndex(context.authoritativeRecords ?? {}, visibleSources, null, { maxFloorExclusive: minBatchFloor, limit: 20 });
           const stateSnapshot = currentOnly
             ? '本次为独立本批正文整理，不附带旧状态快照。'
-            : buildSummaryStateSnapshot(context.authoritativeRecords ?? {}, visibleSources, this.customModules, null, { starredFloors: this.starredFloors });
+            : buildSummaryStateSnapshot(context.authoritativeRecords ?? {}, visibleSources, this.customModules, null, { starredFloors: this.starredFloors, existingEventIndex });
           const customRuleText = typeof effectiveRules === 'string'
             ? effectiveRules
             : (typeof effectiveRules?.recordingRules === 'string' ? effectiveRules.recordingRules : '');
-          const { sourceText, starGuidance } = formatMemo2BatchSourceMessages(visibleSources, this.starredFloors);
+          const { sourceText, starGuidance, starSalienceBlock } = formatMemo2BatchSourceMessages(visibleSources, this.starredFloors);
           const system = [
             writingPreset?.memo2Instructions || MEMO2_SUMMARY_SYSTEM_PROMPT,
             focusForChild.focus ? `本批关注侧重点：${focusForChild.focus}` : '',
             customRuleText && !customRuleText.startsWith('保存有来源的事实和细节') ? `补充记录偏好：${customRuleText}` : '',
           ].filter(Boolean).join('\n\n');
           const user = [
-            '## 既有状态快照（用于判断长期伏笔进度、关系演变衔接与 DIY 更新）',
+            '## 既有事件与状态快照（请先对照已有事件，延续剧情走「事件更新」覆盖演进，新事件走「新增事件」）',
             stateSnapshot,
-            ...(starGuidance ? ['## 玩家重点标记提示', starGuidance] : []),
             '## 本批待整理剧情正文',
             sourceText,
+            ...(starGuidance ? ['## 重点关注提示', starGuidance] : []),
+            ...(starSalienceBlock ? ['## 重点关注楼层（请优先精读并保留关键细节与原话）', starSalienceBlock] : []),
           ].join('\n\n');
-          return { system, user, sourceText };
+          return { system, user, sourceText, existingEventIndex };
         })(),
       } : {}),
       scope: clone(child.scope),
@@ -1038,7 +1051,11 @@ export class SummaryEngine {
         const parseResponse=async answer=>{
           if(this.memo2Enabled){
             let text='';
-            if(typeof answer==='string')text=answer;
+            const toolDirect = (answer && typeof answer === 'object' && answer.choices)
+              ? summaryToolContent(answer, { enabled: this.summaryArmor.antiTruncation })
+              : null;
+            if(typeof toolDirect === 'string') text = toolDirect;
+            else if(typeof answer==='string')text=answer;
             else if(typeof answer?.body==='string')text=answer.body;
             else if(answer?.choices?.[0]?.message?.content)text=String(answer.choices[0].message.content);
             else if(answer?.candidates?.[0]?.content?.parts)text=answer.candidates[0].content.parts.map(p=>p?.text??'').join('');
@@ -1051,12 +1068,14 @@ export class SummaryEngine {
             if(trimmed.startsWith('{')){
               try{
                 const env=JSON.parse(trimmed);
-                if(typeof env?.choices?.[0]?.message?.content==='string')text=env.choices[0].message.content;
+                const unwrapped = summaryToolContent(env, { enabled: this.summaryArmor.antiTruncation });
+                if(typeof unwrapped==='string')text=unwrapped;
+                else if(typeof env?.choices?.[0]?.message?.content==='string')text=env.choices[0].message.content;
                 else if(Array.isArray(env?.candidates?.[0]?.content?.parts))text=env.candidates[0].content.parts.map(p=>p?.text??'').join('');
               }catch{/* not JSON envelope */}
             }
             const parsedMemo2=parseMemo2Yaml(text);
-            return memo2ToDraftBundle(parsedMemo2,{sourceMessages:child.sourceMessages,bridgeMessages:child.bridgeMessages,customModules:this.customModules,starredFloors:this.starredFloors});
+            return memo2ToDraftBundle(parsedMemo2,{sourceMessages:child.sourceMessages,bridgeMessages:child.bridgeMessages,customModules:this.customModules,starredFloors:this.starredFloors,existingEventIndex:request.memo2Payload?.existingEventIndex??null});
           }
           return parseEvidence(answer,{allowRowRecovery:true,allowToolTransport:this.summaryArmor.antiTruncation,onMetadata:metadata=>emit('response',{...baseDetails,...metadata,elapsedMs:this.now()-started}),onNormalize:details=>details.skippedRecords?reportSkipped(details):emit('normalize',{...baseDetails,...details},details.duplicateEmptyModules?'warning':'success')});
         };

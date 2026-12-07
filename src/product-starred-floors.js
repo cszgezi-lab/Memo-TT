@@ -6,7 +6,7 @@
 
 import { sha256 } from './utils.js';
 import { mvuContext } from './product-custom-modules.js';
-import { stripNonStoryRpgBlocks } from './memo2-summary.js';
+import { extractCleanNarrativeText } from './memo2-summary.js';
 import { sourceFloors } from './product-narrative.js';
 
 export const STARRED_FLOORS_STORE_KEY = 'starred-floors-v1';
@@ -65,14 +65,17 @@ export function extractStarFloorSnapshot({
   host = globalThis,
   floorIndex,
   domMesNode = null,
+  narrativeExtraction = '',
   stripRpg = true,
   extraExcludedTags = [],
 } = {}) {
   const idx = Number(floorIndex);
   if (!Number.isInteger(idx) || idx < 0) return null;
-  const clean = text => stripRpg
-    ? stripNonStoryRpgBlocks(String(text ?? ''), { extraExcludedTags })
-    : String(text ?? '').trim();
+  const clean = text => extractCleanNarrativeText(String(text ?? ''), {
+    narrativeExtraction,
+    autoStripRpgBlocks: stripRpg,
+    excludedTags: extraExcludedTags,
+  });
 
   const liveChat = mvuContext(host)?.chat;
   const liveMsg = Array.isArray(liveChat) && idx < liveChat.length ? liveChat[idx] : null;

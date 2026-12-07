@@ -1,134 +1,116 @@
 /**
- * Dedicated `重点精记` (Focused Deep Archive) UI panel & launcher.
- * Integrates `★` starred floors + routine batch summaries + internal Memo recall,
- * using O(1) revision dirty checks and active-view lazy painting.
+ * Minimalist `重点` (High-Weight Focus Event) launcher & full Batch Management
+ * (modeled directly on memory batch management: search, status filter, multi-select,
+ * select-page, clear, bulk regenerate/delete, row details, pagination).
  */
 
 import { esc, field, button } from '../src/product-settings-ui.js';
-import { apiConnectionSummary } from '../src/product-settings-ui.js';
-import { resolveStarredFloors } from '../src/product-starred-floors.js';
-import { sourceFloors } from '../src/product-narrative.js';
+import { formatFloorSpans } from '../src/memo2-schema.js';
+
+const PAGE_SIZE = 10;
 
 export function focusArchiveHTML() {
   return `<section class="memo-focus-panel" data-focus-panel>
     <div class="memo-card memo-focus-launcher">
-      <div class="memo-top">
-        <h4>重点精记（★重点楼层 + 常规总结 + 记忆召回）</h4>
-        <span class="memo-tag" data-focus-model-badge>模型：沿用总结</span>
-      </div>
-      <p class="memo-help">平时在聊天消息顶栏 <code>...</code> 左侧点一下 <code>★</code> 标记重点楼层；后续选定楼层范围后，系统会自动汇总该区间的 <strong>★ 重点楼层原文 + 既有普通总结过渡脉络 + Memo 记忆库内部连贯召回</strong>，用独立强模型生成高保真精记。</p>
-
-      <div class="memo-focus-star-box">
-        <div class="memo-top">
-          <strong>已标记 ★ 的重点楼层 <small data-focus-star-count>0 个</small></strong>
-          <button type="button" data-focus-fill-stars>填入待精记 ★ 区间</button>
-        </div>
-        <div class="memo-chip-row" data-focus-star-chips>
-          <span class="memo-help">暂未标记 ★ 楼层。可在聊天顶栏左侧点 ☆，或在下方按楼号补标已隐藏旧楼。</span>
-        </div>
-        <div class="memo-focus-quick-star">
-          <input type="number" min="0" data-focus-quick-star-floor placeholder="输入楼号补打 ★（适配已隐藏旧楼）" aria-label="按楼号补打星标">
-          <button type="button" data-focus-quick-star-btn>补打 ★</button>
-        </div>
-      </div>
-
       <div class="memo-grid memo-focus-grid">
-        ${field('起始楼层', '<input type="number" min="0" data-focus-start placeholder="例如：401（留空自动取待精记★起点）">')}
-        ${field('结束楼层', '<input type="number" min="0" data-focus-end placeholder="例如：460（留空自动取待精记★终点）">')}
+        ${field('起始楼层', '<input type="number" min="0" data-focus-start>')}
+        ${field('结束楼层', '<input type="number" min="0" data-focus-end>')}
       </div>
-      <p class="memo-help memo-focus-range-hint" data-focus-range-hint role="status">选择楼层范围后，将自动联动 ★ 重点楼层、区间常规总结与 Memo 记忆库召回。</p>
-      ${field('重点主题 / 关注点（选填）', '<input data-focus-topic maxlength="240" placeholder="例如：核心物证交接、关键谈判或秘密揭露">')}
-      <label class="memo-field memo-toggle"><span>生成后立即置顶（每次召回必带）</span><input type="checkbox" data-focus-pin></label>
+      ${field('侧重点', '<input data-focus-topic maxlength="240">')}
+      <label class="memo-field memo-toggle"><span>生成后置顶</span><input type="checkbox" data-focus-pin></label>
       <div class="memo-actions">
-        ${button('focus-run', '联动召回并生成重点精记', true)}
-        ${button('focus-manual-toggle', '手动新建精记')}
-        ${button('focus-api-jump', '配置精记模型')}
+        ${button('focus-run', '生成', true)}
       </div>
     </div>
 
-    <div class="memo-card" data-focus-editor hidden>
-      <h4 data-focus-editor-title>新建 / 编辑重点精记</h4>
-      ${field('标题', '<input data-focus-edit-title maxlength="160" placeholder="例如：档案室深夜交接与保密约定">')}
-      <div class="memo-grid">
-        ${field('故事时间', '<input data-focus-edit-time maxlength="120" placeholder="例如：第3天 深夜">')}
-        ${field('地点', '<input data-focus-edit-location maxlength="160" placeholder="例如：旧城档案室">')}
+    <details class="memo-compact-management memo-focus-batches" data-focus-batches open>
+      <summary>批次管理 <small data-focus-count>0 批</small></summary>
+      <div class="memo-batch-filters">
+        ${field('查找批次', '<input data-focus-batch-search placeholder="标题、楼层或侧重点">')}
+        ${field('状态', '<select data-focus-batch-status><option value="all">全部</option><option value="pinned">已置顶</option><option value="normal">普通</option></select>')}
       </div>
-      ${field('参与人（逗号分隔）', '<input data-focus-edit-participants placeholder="例如：角色甲，角色乙">')}
-      ${field('检索线索（专名+上位概念，逗号分隔）', '<input data-focus-edit-cues placeholder="例如：核心协议，机密档案，交接约定">')}
-      ${field('完整经过', '<textarea rows="6" data-focus-edit-body placeholder="无损记录事件起因、博弈过程、条件与结果"></textarea>')}
-      ${field('关键原话（每行一句）', '<textarea rows="3" data-focus-edit-dialogues placeholder="角色甲：「……」"></textarea>')}
-      ${field('知情名单（逗号分隔，公开则填 公开）', '<input data-focus-edit-known placeholder="例如：角色甲，角色乙">')}
-      ${field('信息差（选填）', '<input data-focus-edit-gap placeholder="例如：角色丙尚不知晓此事">')}
-      ${field('后续影响（选填）', '<textarea rows="2" data-focus-edit-aftermath placeholder="对后续关系、格局或行动的直接影响"></textarea>')}
-      <label class="memo-field memo-toggle"><span>置顶（最高优常驻召回）</span><input type="checkbox" data-focus-edit-pin></label>
-      <div class="memo-actions">
-        ${button('focus-save-edit', '保存重点精记', true)}
-        ${button('focus-cancel-edit', '取消')}
+      <p class="memo-help" data-focus-batch-total role="status"></p>
+      <div class="memo-batch-selection" data-focus-selection>
+        <div class="memo-batch-selection-top">
+          <button type="button" data-focus-select-toggle aria-pressed="false" aria-expanded="false">多选批次</button>
+          <div class="memo-batch-selection-header" data-focus-selection-header hidden>
+            <strong data-focus-selected-count role="status" aria-live="polite"></strong>
+            <button type="button" data-focus-select-page>全选本页</button>
+            <button type="button" data-focus-clear-selection>清空</button>
+          </div>
+        </div>
+        <div class="memo-batch-selection-toolbar" data-focus-selection-toolbar role="group" aria-label="所选重点批次操作" hidden>
+          <div class="memo-batch-selection-actions">
+            <button type="button" class="memo-primary" data-focus-bulk="regenerate">重新生成</button>
+            <button type="button" data-focus-bulk="delete">删除所选</button>
+            <button type="button" data-focus-batch-details>查看详情</button>
+          </div>
+        </div>
       </div>
-    </div>
-
-    <div class="memo-top">
-      <h4>已保存重点精记 <small data-focus-count>0 条</small></h4>
-    </div>
-    <div class="memo-focus-list" data-focus-list></div>
+      <div class="memo-card" data-focus-selection-detail hidden></div>
+      <div class="memo-focus-list" data-focus-list></div>
+      <div class="memo-batch-pagination" data-focus-pager hidden>
+        <button type="button" data-focus-prev>上一页</button>
+        <span data-focus-page-info>1 / 1</span>
+        <button type="button" data-focus-next>下一页</button>
+      </div>
+    </details>
   </section>`;
 }
 
-export function mountFocusArchive({ panel, app, run, host, onOpenApi = () => {} }) {
+function itemRangeLabel(item) {
+  if (Number.isInteger(item?.startIndex) && Number.isInteger(item?.endIndex)) {
+    return item.startIndex === item.endIndex
+      ? `第 ${item.startIndex} 楼`
+      : `第 ${item.startIndex}–${item.endIndex} 楼`;
+  }
+  if (Array.isArray(item?.starredFloors) && item.starredFloors.length) {
+    return formatFloorSpans(item.starredFloors);
+  }
+  return '手动';
+}
+
+function focusDetailBodyHTML(item) {
+  const known = Array.isArray(item.knownBy) && item.knownBy.length
+    ? item.knownBy.join('、')
+    : (Array.isArray(item.participants) && item.participants.length ? item.participants.join('、') : '未注明');
+  const evolution = Array.isArray(item.evolutionSteps) && item.evolutionSteps.length
+    ? `<ul class="memo-evolution-list">${item.evolutionSteps.map(step => `<li>${esc(step)}</li>`).join('')}</ul>`
+    : '';
+  const dialogues = (item.keyDialogues ?? []).length
+    ? `<div class="memo-focus-quotes"><strong>关键原话</strong>${item.keyDialogues.map(q => `<p>「${esc(q)}」</p>`).join('')}</div>`
+    : '';
+  const cues = (item.searchCues ?? []).length
+    ? `<div class="memo-chip-row">${item.searchCues.map(c => `<span class="memo-chip">${esc(c)}</span>`).join('')}</div>`
+    : '';
+  return `<div class="memo-focus-body">
+    <p class="memo-help"><strong>依据：</strong>${esc(itemRangeLabel(item))}${item.time ? ` · ${esc(item.time)}` : ''}${item.location ? ` · ${esc(item.location)}` : ''}</p>
+    <p class="memo-help"><strong>知情人：</strong>${esc(known)}</p>
+    ${item.infoGap ? `<p class="memo-help"><strong>信息差：</strong>${esc(item.infoGap)}</p>` : ''}
+    ${item.topic ? `<p class="memo-help"><strong>侧重点：</strong>${esc(item.topic)}</p>` : ''}
+    ${evolution}
+    <div class="memo-narrative">${esc(item.body || '')}</div>
+    ${dialogues}
+    ${item.aftermath ? `<p class="memo-help"><strong>后续影响：</strong>${esc(item.aftermath)}</p>` : ''}
+    ${cues}
+    <div class="memo-actions">
+      <button type="button" data-focus-pin-id="${esc(item.id)}">${item.pinned ? '取消置顶' : '置顶'}</button>
+      ${Number.isInteger(item.startIndex) && Number.isInteger(item.endIndex) ? `<button type="button" data-focus-regen-id="${esc(item.id)}">重新生成</button>` : ''}
+      <button type="button" data-focus-delete-id="${esc(item.id)}">删除</button>
+    </div>
+  </div>`;
+}
+
+export function mountFocusArchive({ panel, app, run, host }) {
   const root = panel.querySelector?.('[data-focus-panel]');
   if (!root) return { paint() {}, prefillRange() {} };
   const $ = s => root.querySelector?.(s);
-  let editingId = null;
-  let lastArchiveRevision = null;
-  let lastStarRevision = null;
-  let lastModelSummary = '';
-  let latestState = null;
 
-  const splitCsv = v => String(v ?? '').split(/[,，、;；]+/).map(s => s.trim()).filter(Boolean);
-
-  function updateRangePreviewHint() {
-    const hint = $('[data-focus-range-hint]');
-    if (!hint) return;
-    const s = latestState ?? app.readViewState?.() ?? {};
-    const stars = resolveStarredFloors(s.starredFloors ?? []).list;
-    const startRaw = ($('[data-focus-start]')?.value ?? '').trim();
-    const endRaw = ($('[data-focus-end]')?.value ?? '').trim();
-    const pendingStars = stars.filter(x => !x.focusedArchiveId);
-
-    if (startRaw === '' && endRaw === '') {
-      if (pendingStars.length) {
-        const lo = pendingStars[0].floorIndex, hi = pendingStars.at(-1).floorIndex;
-        hint.textContent = `未手填起止楼层：点击生成将自动覆盖待精记 ★ 区间（第 ${lo}–${hi} 楼，共 ${pendingStars.length} 个 ★ 重点楼层）+ 区间常规总结 + 内部记忆召回。`;
-      } else {
-        hint.textContent = '选择楼层范围后，将自动联动 ★ 重点楼层、区间常规总结与 Memo 记忆库召回（未打 ★ 的老聊天也完全兼容，100 楼内可直接精记）。';
-      }
-      return;
-    }
-
-    const lo = Number(startRaw), hi = Number(endRaw);
-    if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < 0 || hi < lo) {
-      hint.textContent = '请填写有效的起始与结束楼层号（起始 ≤ 结束）。';
-      return;
-    }
-
-    const inRangeStars = stars.filter(x => x.floorIndex >= lo && x.floorIndex <= hi);
-    const routineMatches = (s.cards ?? []).filter(c => {
-      if (!c || c.isFocusArchive || !['events', 'summaryView'].includes(c.category)) return false;
-      const fl = sourceFloors(c).filter(Number.isInteger);
-      if (!fl.length) return false;
-      return Math.min(...fl) <= hi && Math.max(...fl) >= lo;
-    }).length;
-    const span = hi - lo + 1;
-
-    if (inRangeStars.length > 0) {
-      const shown = inRangeStars.slice(0, 6).map(x => x.floorIndex).join('、') + (inRangeStars.length > 6 ? '…' : '');
-      hint.textContent = `已就绪：第 ${lo}–${hi} 楼内含 ${inRangeStars.length} 个 ★ 重点楼层（第 ${shown} 楼）+ ${routineMatches > 0 ? `${routineMatches} 条区间常规总结脉络` : '自动衔接前序批次总结'} + 1 次 Memo 记忆库连贯召回。`;
-    } else if (span <= 100) {
-      hint.textContent = `老聊天 / 无 ★ 直接精记模式：第 ${lo}–${hi} 楼（共 ${span} 楼）未标 ★，将直接读取该区间清洗后正文 + ${routineMatches > 0 ? `${routineMatches} 条既有总结` : '前序锚点'} + 1 次 Memo 记忆库连贯召回。`;
-    } else {
-      hint.textContent = `提示：第 ${lo}–${hi} 楼跨度为 ${span} 楼（超过无 ★ 直接精记 100 楼上限）；请先为关键楼层点亮 ★（星标模式最高支持 300 楼跨度），或缩小至 100 楼以内。`;
-    }
-  }
+  let lastSig = '';
+  let latestList = [];
+  let selecting = false;
+  let currentPage = 1;
+  const selected = new Set();
 
   function prefillRange(startIndex, endIndex, topic = '') {
     if ($('[data-focus-start]') && Number.isInteger(startIndex) && startIndex >= 0) {
@@ -140,71 +122,115 @@ export function mountFocusArchive({ panel, app, run, host, onOpenApi = () => {} 
     if (topic && $('[data-focus-topic]') && !$('[data-focus-topic]').value.trim()) {
       $('[data-focus-topic]').value = String(topic).slice(0, 240);
     }
-    updateRangePreviewHint();
   }
 
-  function openEditor(item = null) {
-    editingId = item?.id ?? null;
-    $('[data-focus-editor-title]').textContent = item ? `编辑重点精记 · ${item.title}` : '手动新建重点精记';
-    $('[data-focus-edit-title]').value = item?.title ?? '';
-    $('[data-focus-edit-time]').value = item?.time ?? '';
-    $('[data-focus-edit-location]').value = item?.location ?? '';
-    $('[data-focus-edit-participants]').value = (item?.participants ?? []).join('，');
-    $('[data-focus-edit-cues]').value = (item?.searchCues ?? []).join('，');
-    $('[data-focus-edit-body]').value = item?.body ?? '';
-    $('[data-focus-edit-dialogues]').value = (item?.keyDialogues ?? []).join('\n');
-    $('[data-focus-edit-known]').value = (item?.knownBy ?? []).join('，');
-    $('[data-focus-edit-gap]').value = item?.infoGap ?? '';
-    $('[data-focus-edit-aftermath]').value = item?.aftermath ?? '';
-    $('[data-focus-edit-pin]').checked = Boolean(item?.pinned);
-    $('[data-focus-editor]').hidden = false;
-    $('[data-focus-editor]').scrollIntoView?.({ block: 'nearest' });
+  function filteredItems() {
+    const q = ($('[data-focus-batch-search]')?.value ?? '').trim().toLocaleLowerCase();
+    const status = $('[data-focus-batch-status]')?.value ?? 'all';
+    return [...latestList]
+      .filter(item => {
+        if (status === 'pinned') return Boolean(item.pinned);
+        if (status === 'normal') return !item.pinned;
+        return true;
+      })
+      .filter(item => {
+        if (!q) return true;
+        const hay = `${item.title ?? ''} ${item.topic ?? ''} ${itemRangeLabel(item)} ${(item.participants ?? []).join(' ')} ${(item.knownBy ?? []).join(' ')}`.toLocaleLowerCase();
+        return hay.includes(q);
+      })
+      .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
   }
 
-  $('[data-focus-start]')?.addEventListener('input', updateRangePreviewHint);
-  $('[data-focus-end]')?.addEventListener('input', updateRangePreviewHint);
-
-  $('[data-focus-fill-stars]')?.addEventListener('click', () => {
-    const s = app.readViewState?.() ?? {};
-    const stars = resolveStarredFloors(s.starredFloors ?? []).list;
-    const targets = stars.filter(x => !x.focusedArchiveId);
-    const chosen = targets.length ? targets : stars;
-    if (!chosen.length) return;
-    prefillRange(chosen[0].floorIndex, chosen.at(-1).floorIndex);
-  });
-
-  $('[data-focus-quick-star-btn]')?.addEventListener('click', event => void run(async () => {
-    const input = $('[data-focus-quick-star-floor]');
-    const raw = (input?.value ?? '').trim();
-    if (raw === '' || !Number.isInteger(Number(raw)) || Number(raw) < 0) {
-      throw new Error('请输入要标记 ★ 的有效楼层号（≥ 0）');
+  function syncSelectionUI() {
+    for (const id of [...selected]) {
+      if (!latestList.some(x => x.id === id)) selected.delete(id);
     }
-    const floorIndex = Number(raw);
-    await app.toggleStarFloor({ floorIndex, starred: true });
-    if (input) input.value = '';
-    updateRangePreviewHint();
-  }, { name: 'star-toggle', button: event.currentTarget }));
+    const toggle = $('[data-focus-select-toggle]');
+    if (toggle) {
+      toggle.textContent = selecting ? '退出多选' : '多选批次';
+      toggle.setAttribute('aria-pressed', String(selecting));
+      toggle.setAttribute('aria-expanded', String(selecting));
+    }
+    const header = $('[data-focus-selection-header]');
+    if (header) header.hidden = !selecting;
+    const countEl = $('[data-focus-selected-count]');
+    if (countEl) countEl.textContent = `已选 ${selected.size} 批`;
+    const toolbar = $('[data-focus-selection-toolbar]');
+    if (toolbar) toolbar.hidden = !selecting || selected.size === 0;
+    const clearBtn = $('[data-focus-clear-selection]');
+    if (clearBtn) clearBtn.disabled = selected.size === 0;
+    const detailsBtn = $('[data-focus-batch-details]');
+    if (detailsBtn) detailsBtn.disabled = selected.size !== 1;
+    const detailBox = $('[data-focus-selection-detail]');
+    if (detailBox && selected.size !== 1) detailBox.hidden = true;
+    const regenBtn = $('[data-focus-bulk="regenerate"]');
+    if (regenBtn) {
+      const rows = latestList.filter(x => selected.has(x.id));
+      regenBtn.disabled = !rows.length || rows.some(r => !Number.isInteger(r.startIndex) || !Number.isInteger(r.endIndex));
+    }
+    const delBtn = $('[data-focus-bulk="delete"]');
+    if (delBtn) {
+      delBtn.disabled = selected.size === 0;
+      delBtn.textContent = selected.size ? `删除所选 ${selected.size} 批` : '删除所选';
+    }
+    for (const lbl of root.querySelectorAll('[data-focus-batch-check]')) lbl.hidden = !selecting;
+    for (const cb of root.querySelectorAll('[data-focus-select-batch]')) cb.checked = selected.has(cb.dataset.focusSelectBatch);
+  }
 
-  $('[data-focus-star-chips]')?.addEventListener('click', event => {
-    const removeBtn = event.target.closest?.('[data-star-unstar]');
-    if (removeBtn) {
-      const floorIndex = Number(removeBtn.dataset.starUnstar);
-      if (Number.isInteger(floorIndex)) {
-        void run(() => app.toggleStarFloor({ floorIndex, starred: false }), { name: 'star-toggle', button: removeBtn });
+  function renderList() {
+    const items = filteredItems();
+    const totalEl = $('[data-focus-batch-total]');
+    if (totalEl) totalEl.textContent = `共 ${latestList.length} 批 · 筛选 ${items.length} 批`;
+    const countEl = $('[data-focus-count]');
+    if (countEl) countEl.textContent = `${latestList.length} 批`;
+
+    const pages = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+    currentPage = Math.max(1, Math.min(pages, currentPage));
+    const slice = items.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+
+    const container = $('[data-focus-list]');
+    if (container) {
+      const opened = new Set([...container.querySelectorAll('details[data-focus-batch-id][open]')].map(n => n.dataset.focusBatchId));
+      if (!slice.length) {
+        container.innerHTML = '<p class="memo-empty">暂无重点批次</p>';
+      } else {
+        container.innerHTML = slice.map((item, idx) => {
+          const num = String((currentPage - 1) * PAGE_SIZE + idx + 1).padStart(2, '0');
+          const rangeText = itemRangeLabel(item);
+          return `<details class="memo-card memo-batch-row memo-focus-row" data-focus-batch-id="${esc(item.id)}" ${item.pinned ? 'data-pinned="true"' : ''} ${opened.has(item.id) ? 'open' : ''}>
+            <summary>
+              <label class="memo-batch-check" data-focus-batch-check ${selecting ? '' : 'hidden'}><input type="checkbox" data-focus-select-batch="${esc(item.id)}" aria-label="选择重点批次 ${esc(item.title)}" ${selected.has(item.id) ? 'checked' : ''}></label>
+              <span class="memo-batch-title">${num}</span>
+              <span class="memo-tag">${item.pinned ? '置顶' : '重点'}</span>
+              <strong>${esc(item.title)}</strong>
+              <small class="memo-batch-range">${esc(rangeText)}</small>
+            </summary>
+            ${focusDetailBodyHTML(item)}
+          </details>`;
+        }).join('');
       }
-      return;
+      for (const lbl of container.querySelectorAll('[data-focus-batch-check]')) {
+        lbl.addEventListener('click', e => e.stopPropagation());
+      }
+      for (const cb of container.querySelectorAll('[data-focus-select-batch]')) {
+        cb.addEventListener('click', e => e.stopPropagation());
+        cb.addEventListener('change', () => {
+          if (cb.checked) selected.add(cb.dataset.focusSelectBatch);
+          else selected.delete(cb.dataset.focusSelectBatch);
+          syncSelectionUI();
+        });
+      }
     }
-    const chipBtn = event.target.closest?.('[data-star-pick]');
-    if (chipBtn) {
-      const f = Number(chipBtn.dataset.starPick);
-      if (!Number.isInteger(f)) return;
-      const curStart = ($('[data-focus-start]')?.value ?? '').trim();
-      const curEnd = ($('[data-focus-end]')?.value ?? '').trim();
-      const lo = curStart !== '' && Number.isInteger(Number(curStart)) ? Math.min(Number(curStart), f) : f;
-      const hi = curEnd !== '' && Number.isInteger(Number(curEnd)) ? Math.max(Number(curEnd), f) : f;
-      prefillRange(lo, hi);
+
+    const pager = $('[data-focus-pager]');
+    if (pager) {
+      pager.hidden = pages <= 1;
+      $('[data-focus-page-info]').textContent = `${currentPage} / ${pages}`;
+      $('[data-focus-prev]').disabled = currentPage <= 1;
+      $('[data-focus-next]').disabled = currentPage >= pages;
     }
-  });
+    syncSelectionUI();
+  }
 
   $('[data-action="focus-run"]')?.addEventListener('click', event => void run(async () => {
     const startRaw = $('[data-focus-start]').value.trim();
@@ -220,154 +246,102 @@ export function mountFocusArchive({ panel, app, run, host, onOpenApi = () => {} 
     $('[data-focus-topic]').value = '';
   }, { name: 'focus-run', button: event.currentTarget }));
 
-  $('[data-action="focus-manual-toggle"]')?.addEventListener('click', () => {
-    if (!$('[data-focus-editor]').hidden && !editingId) {
-      $('[data-focus-editor]').hidden = true;
+  $('[data-focus-batch-search]')?.addEventListener('input', () => { currentPage = 1; renderList(); });
+  $('[data-focus-batch-status]')?.addEventListener('change', () => { currentPage = 1; selected.clear(); renderList(); });
+  $('[data-focus-prev]')?.addEventListener('click', () => { currentPage--; renderList(); });
+  $('[data-focus-next]')?.addEventListener('click', () => { currentPage++; renderList(); });
+
+  $('[data-focus-select-toggle]')?.addEventListener('click', () => {
+    selecting = !selecting;
+    if (selecting) {
+      for (const row of root.querySelectorAll('details[data-focus-batch-id][open]')) row.open = false;
     } else {
-      openEditor(null);
+      selected.clear();
     }
+    syncSelectionUI();
   });
 
-  $('[data-action="focus-api-jump"]')?.addEventListener('click', () => onOpenApi('focusSummary'));
-
-  $('[data-action="focus-cancel-edit"]')?.addEventListener('click', () => {
-    $('[data-focus-editor]').hidden = true;
-    editingId = null;
+  $('[data-focus-select-page]')?.addEventListener('click', () => {
+    for (const row of root.querySelectorAll('[data-focus-batch-id]')) {
+      selected.add(row.dataset.focusBatchId);
+    }
+    syncSelectionUI();
   });
 
-  $('[data-action="focus-save-edit"]')?.addEventListener('click', event => void run(async () => {
-    const payload = {
-      title: $('[data-focus-edit-title]').value.trim(),
-      time: $('[data-focus-edit-time]').value.trim(),
-      location: $('[data-focus-edit-location]').value.trim(),
-      participants: splitCsv($('[data-focus-edit-participants]').value),
-      searchCues: splitCsv($('[data-focus-edit-cues]').value),
-      body: $('[data-focus-edit-body]').value.trim(),
-      keyDialogues: $('[data-focus-edit-dialogues]').value.split('\n').map(s => s.trim()).filter(Boolean),
-      knownBy: splitCsv($('[data-focus-edit-known]').value),
-      infoGap: $('[data-focus-edit-gap]').value.trim(),
-      aftermath: $('[data-focus-edit-aftermath]').value.trim(),
-      pinned: $('[data-focus-edit-pin]').checked,
-    };
-    if (!payload.title || !payload.body) throw new Error('请填写标题和完整经过');
-    if (editingId) await app.editFocusArchive(editingId, payload);
-    else await app.saveFocusArchive(payload);
-    $('[data-focus-editor]').hidden = true;
-    editingId = null;
-  }, { name: 'focus-save', button: event.currentTarget }));
+  $('[data-focus-clear-selection]')?.addEventListener('click', () => {
+    selected.clear();
+    syncSelectionUI();
+  });
 
-  $('[data-focus-list]')?.addEventListener('click', event => {
-    const btn = event.target.closest('button');
+  $('[data-focus-batch-details]')?.addEventListener('click', () => {
+    const id = [...selected][0];
+    const item = latestList.find(x => x.id === id);
+    const detailBox = $('[data-focus-selection-detail]');
+    if (!item || !detailBox) return;
+    detailBox.innerHTML = `<strong>${esc(item.title)}</strong>${focusDetailBodyHTML(item)}`;
+    detailBox.hidden = false;
+    detailBox.scrollIntoView?.({ block: 'nearest' });
+  });
+
+  $('[data-focus-bulk="regenerate"]')?.addEventListener('click', event => void run(async () => {
+    const rows = latestList.filter(x => selected.has(x.id) && Number.isInteger(x.startIndex) && Number.isInteger(x.endIndex));
+    if (!rows.length) return;
+    if (await host.confirm?.(`重新生成所选 ${rows.length} 批重点事件？`) !== true) return;
+    for (const item of rows) {
+      await app.runFocusSummary({
+        startIndex: item.startIndex,
+        endIndex: item.endIndex,
+        topic: item.topic ?? '',
+        pinned: Boolean(item.pinned),
+        replaceId: item.id,
+      });
+    }
+    selected.clear();
+    syncSelectionUI();
+  }, { name: 'focus-run', button: event.currentTarget }));
+
+  $('[data-focus-bulk="delete"]')?.addEventListener('click', event => void run(async () => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    if (await host.confirm?.(`删除所选 ${ids.length} 批重点事件？`) !== true) return;
+    for (const id of ids) await app.deleteFocusArchive(id);
+    selected.clear();
+    syncSelectionUI();
+  }, { name: 'focus-delete', button: event.currentTarget }));
+
+  root.addEventListener('click', event => {
+    const btn = event.target.closest?.('button');
     if (!btn) return;
-    const id = btn.dataset.focusPinId ?? btn.dataset.focusEditId ?? btn.dataset.focusDeleteId;
-    if (!id) return;
-    if (btn.dataset.focusEditId) {
-      const item = (app.readViewState?.().focusArchives ?? []).find(x => x.id === id);
-      if (item) openEditor(item);
+    if (btn.dataset.focusPinId) {
+      void run(() => app.togglePinFocusArchive(btn.dataset.focusPinId), { name: 'focus-pin', button: btn });
       return;
     }
-    if (btn.dataset.focusPinId) {
-      void run(() => app.togglePinFocusArchive(id), { name: 'focus-pin', button: btn });
+    if (btn.dataset.focusRegenId) {
+      const item = latestList.find(x => x.id === btn.dataset.focusRegenId);
+      if (!item) return;
+      void run(() => app.runFocusSummary({
+        startIndex: item.startIndex,
+        endIndex: item.endIndex,
+        topic: item.topic ?? '',
+        pinned: Boolean(item.pinned),
+        replaceId: item.id,
+      }), { name: 'focus-run', button: btn });
       return;
     }
     if (btn.dataset.focusDeleteId) {
       void run(async () => {
-        if (await host.confirm?.('确认删除这条重点精记？')) await app.deleteFocusArchive(id);
+        if (await host.confirm?.('确认删除这条重点事件？')) await app.deleteFocusArchive(btn.dataset.focusDeleteId);
       }, { name: 'focus-delete', button: btn });
     }
   });
 
-  function paintStars(s) {
-    const starRev = `${s.starRevision ?? 0}|${s.cardRevision ?? 0}`;
-    if (starRev === lastStarRevision) return;
-    lastStarRevision = starRev;
-
-    const stars = resolveStarredFloors(s.starredFloors ?? []).list;
-    const pendingCount = stars.filter(x => !x.focusedArchiveId).length;
-    const starCountEl = $('[data-focus-star-count]');
-    if (starCountEl) {
-      starCountEl.textContent = pendingCount > 0
-        ? `${stars.length} 个（${pendingCount} 个待精记）`
-        : `${stars.length} 个`;
-    }
-    const fillBtn = $('[data-focus-fill-stars]');
-    if (fillBtn) fillBtn.disabled = stars.length === 0;
-
-    const chipsBox = $('[data-focus-star-chips]');
-    if (chipsBox) {
-      if (!stars.length) {
-        chipsBox.innerHTML = '<span class="memo-help">暂未标记 ★ 楼层。可在聊天顶栏 <code>...</code> 左侧点 ☆，或在下方按楼号补标已隐藏旧楼。</span>';
-      } else {
-        chipsBox.innerHTML = stars.map(st => {
-          const done = Boolean(st.focusedArchiveId);
-          const preview = st.cachedText ? st.cachedText.replace(/\s+/gu, ' ').slice(0, 32) : '';
-          const tip = [st.speaker, preview ? `「${preview}…」` : '', done ? '已归入重点精记' : '待精记（点击填入范围）'].filter(Boolean).join(' · ');
-          return `<span class="memo-star-chip" data-focused="${done ? 'true' : 'false'}">
-            <button type="button" data-star-pick="${st.floorIndex}" title="${esc(tip)}">★ 第 ${st.floorIndex} 楼${done ? ' · 已精记' : ''}</button>
-            <button type="button" data-star-unstar="${st.floorIndex}" aria-label="取消第 ${st.floorIndex} 楼星标" title="取消星标">×</button>
-          </span>`;
-        }).join('');
-      }
-    }
-    updateRangePreviewHint();
-  }
-
   function paint(s) {
-    latestState = s;
-    const modelSummary = apiConnectionSummary('focusSummary', s);
-    if (modelSummary !== lastModelSummary) {
-      lastModelSummary = modelSummary;
-      const badge = $('[data-focus-model-badge]');
-      if (badge) badge.textContent = `精记模型：${modelSummary}`;
-    }
-
-    paintStars(s);
-
-    const rev = s.focusRevision ?? (s.focusArchives?.length ?? 0);
-    if (rev === lastArchiveRevision) return;
-    lastArchiveRevision = rev;
     const list = Array.isArray(s.focusArchives) ? s.focusArchives : [];
-    const countNode = $('[data-focus-count]');
-    if (countNode) countNode.textContent = `${list.length} 条`;
-    const container = $('[data-focus-list]');
-    if (!container) return;
-    if (!list.length) {
-      container.innerHTML = '<p class="memo-empty">暂无重点精记。平时给关键楼层点亮 ★，需要深度归档时选定楼层区间即可一键联动记忆库生成重点精记。</p>';
-      return;
-    }
-    const sorted = [...list].sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0));
-    container.innerHTML = sorted.map(item => {
-      const rangeText = Number.isInteger(item.startIndex) && Number.isInteger(item.endIndex)
-        ? `第 ${item.startIndex}–${item.endIndex} 楼` : '手动精记';
-      const starMeta = Array.isArray(item.starredFloors) && item.starredFloors.length
-        ? `★ ${item.starredFloors.join(',')} 楼`
-        : '';
-      const meta = [rangeText, starMeta, item.time, item.location, item.model ? `模型：${item.model}` : ''].filter(Boolean).join(' · ');
-      const cues = (item.searchCues ?? []).map(c => `<span class="memo-chip">${esc(c)}</span>`).join('');
-      const dialogues = (item.keyDialogues ?? []).length
-        ? `<div class="memo-focus-quotes"><strong>关键原话</strong>${item.keyDialogues.map(q => `<p>「${esc(q)}」</p>`).join('')}</div>` : '';
-      return `<details class="memo-card memo-focus-row" ${item.pinned ? 'data-pinned="true"' : ''}>
-        <summary>
-          <span class="memo-tag">${item.pinned ? '置顶精记' : '重点精记'}</span>
-          <strong>${esc(item.title)}</strong>
-          <small>${esc(meta)}</small>
-        </summary>
-        <div class="memo-focus-body">
-          ${item.participants?.length ? `<p class="memo-help"><strong>参与人：</strong>${esc(item.participants.join('、'))}</p>` : ''}
-          ${item.knownBy?.length ? `<p class="memo-help"><strong>知情：</strong>${esc(item.knownBy.join('、'))}</p>` : ''}
-          ${item.infoGap ? `<p class="memo-help"><strong>信息差：</strong>${esc(item.infoGap)}</p>` : ''}
-          ${cues ? `<div class="memo-chip-row">${cues}</div>` : ''}
-          <div class="memo-narrative">${esc(item.body)}</div>
-          ${dialogues}
-          ${item.aftermath ? `<p class="memo-help"><strong>后续影响：</strong>${esc(item.aftermath)}</p>` : ''}
-          <div class="memo-actions">
-            <button type="button" data-focus-pin-id="${esc(item.id)}">${item.pinned ? '取消置顶' : '置顶常驻'}</button>
-            <button type="button" data-focus-edit-id="${esc(item.id)}">编辑</button>
-            <button type="button" data-focus-delete-id="${esc(item.id)}">删除</button>
-          </div>
-        </div>
-      </details>`;
-    }).join('');
+    const sig = `${s.focusRevision ?? list.length}|${list.map(x => `${x.id}:${x.updatedAt}:${x.pinned ? 1 : 0}`).join(',')}`;
+    if (sig === lastSig) return;
+    lastSig = sig;
+    latestList = list;
+    renderList();
   }
 
   return { paint, prefillRange };

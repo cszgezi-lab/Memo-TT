@@ -14,7 +14,7 @@ import { factSubject, factKey, factValue } from '../product-person-profiles.js';
 import { FOCUS_ARCHIVE_STORE_KEY, normalizeFocusArchive, projectFocusArchiveCards } from '../product-focus-archive.js';
 import { STARRED_FLOORS_STORE_KEY, normalizeStarredFloor, normalizeStarredFloorList, extractStarFloorSnapshot } from '../product-starred-floors.js';
 import { DIRECTORY_OVERRIDES_STORE_KEY, normalizeDirectoryOverrides } from '../memo2-directory.js';
-import { stripNonStoryRpgBlocks } from '../memo2-summary.js';
+import { extractCleanNarrativeText } from '../memo2-summary.js';
 
 /** memory orchestration. Dependencies are limited by service-contracts.js. */
 export function createMemoryService(appScope) {
@@ -343,14 +343,14 @@ async function saveFocusArchive(input){
     },[]);
     appScope.state.focusArchives=list;
     await refresh();
-    appScope.setMessage(`重点精记已保存：${item.title}`);
+    appScope.setMessage(`重点事件已保存：${item.title}`);
     return item;
   }
 
 async function editFocusArchive(id,patch={}){
     appScope.assertCurrent();
     const existing=(appScope.state.focusArchives??[]).find(x=>x.id===id);
-    if(!existing)throw new Error('找不到这条重点精记');
+    if(!existing)throw new Error('找不到这条重点事件');
     return saveFocusArchive({...existing,...patch,id,createdAt:existing.createdAt,updatedAt:Date.now()});
   }
 
@@ -359,14 +359,14 @@ async function deleteFocusArchive(id){
     const list=await appScope.workspace.update(FOCUS_ARCHIVE_STORE_KEY,rows=>(Array.isArray(rows)?rows:[]).filter(x=>x.id!==id),[]);
     appScope.state.focusArchives=list;
     await refresh();
-    appScope.setMessage('已删除重点精记');
+    appScope.setMessage('已删除重点事件');
     return {deleted:id};
   }
 
 async function togglePinFocusArchive(id){
     appScope.assertCurrent();
     const existing=(appScope.state.focusArchives??[]).find(x=>x.id===id);
-    if(!existing)throw new Error('找不到这条重点精记');
+    if(!existing)throw new Error('找不到这条重点事件');
     return saveFocusArchive({...existing,pinned:!existing.pinned,updatedAt:Date.now()});
   }
 
@@ -409,11 +409,12 @@ async function toggleStarFloor(input={}){
 
     const settings=appScope.core.settings??{};
     const stripRpg=settings.autoStripRpgBlocks!==false;
+    const narrativeExtraction=settings.narrativeExtraction??'';
     const extraExcludedTags=String(settings.excludedTags??'').split(/[,，\s]+/).filter(Boolean);
     const snapshot=input?.cachedText
       ? input
       : {
-        ...extractStarFloorSnapshot({host:appScope.host,floorIndex,stripRpg,extraExcludedTags}),
+        ...extractStarFloorSnapshot({host:appScope.host,floorIndex,narrativeExtraction,stripRpg,extraExcludedTags}),
         ...input,
       };
     const entry=normalizeStarredFloor({
@@ -439,8 +440,8 @@ async function toggleStarFloor(input={}){
         const msg=(range.messages??[]).find(m=>m.index===floorIndex);
         if(!msg?.text)return;
         const prev=(range.messages??[]).find(m=>m.index===floorIndex-1);
-        const cleanBody=stripRpg?stripNonStoryRpgBlocks(msg.text,{extraExcludedTags}):String(msg.text).trim();
-        const prevClean=prev?.text?(stripRpg?stripNonStoryRpgBlocks(prev.text,{extraExcludedTags}):String(prev.text).trim()):'';
+        const cleanBody=extractCleanNarrativeText(msg,{narrativeExtraction,autoStripRpgBlocks:stripRpg,excludedTags:extraExcludedTags});
+        const prevClean=prev?.text?extractCleanNarrativeText(prev,{narrativeExtraction,autoStripRpgBlocks:stripRpg,excludedTags:extraExcludedTags}):'';
         const prevWho=prev?.speaker||(prev?.role==='user'?'玩家':'前文');
         const contextBefore=prevClean?`【第${floorIndex-1}楼｜${prevWho}】：${prevClean.length>340?`…${prevClean.slice(-340)}`:prevClean}`.slice(0,400):'';
         const listNow=normalizeStarredFloorList(appScope.state.starredFloors??[]);

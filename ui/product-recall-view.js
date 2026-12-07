@@ -42,7 +42,7 @@ export function mountRecallView({panel,app,run,setPage,download,host=globalThis}
     lastRenderedActual=lastState?.actual;
     const actual=lastState?.actual;
     if(actual?.mode==='memo2_yaml'&&actual.text){
-      $('[data-current-recall-body]').innerHTML=`<p class="memo-help">Memo 2.0 YAML 注入 · ${actual.usedUnits??0} 估算单位 · ${actual.cards?.length??0} 项</p><pre class="memo-packet">${esc(actual.text)}</pre>`;
+      $('[data-current-recall-body]').innerHTML=`<p class="memo-help">${actual.cards?.length??0} 项 · ${actual.usedUnits??0} 单位</p><pre class="memo-packet">${esc(actual.text)}</pre>`;
     }else{
       $('[data-current-recall-body]').innerHTML=recallContentHTML(actual);
     }

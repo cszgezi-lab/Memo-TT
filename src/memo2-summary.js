@@ -9,12 +9,13 @@
 
 import { activeModules } from './product-custom-modules.js';
 import { renderSummaryStateSnapshot, parseInlineList } from './memo2-yaml.js';
-import { DIY_UPDATE_MODE_LABELS, isTerminalThreadState, extractKnownBy } from './memo2-schema.js';
+import { DIY_UPDATE_MODE_LABELS, isTerminalThreadState, extractKnownBy, consolidateEvolvingEvents } from './memo2-schema.js';
 import { sourceFloors, narrativeText, recordTitle } from './product-narrative.js';
 import { foldName } from './persona-identity.js';
 import { factKey, factValue } from './product-person-profiles.js';
 import { parseModuleField } from './product-custom-modules.js';
 import { buildEventDirectory, selectDirectoryForSummarySnapshot } from './memo2-directory.js';
+import { narrativeReading, narrativeReadingText, isNarrativeRegexConfig } from './narrative-reading.js';
 
 /**
  * Pure meta/HUD/planning/thinking/variable-patch tags stripped by default when
@@ -107,95 +108,157 @@ export function stripNonStoryRpgBlocks(text, { stripBilingual = true, extraExclu
   return out || raw.trim();
 }
 
-export const MEMO2_SUMMARY_SYSTEM_PROMPT = `你是中文剧情记忆整理员。请根据提供的本批聊天正文与既有状态快照，一次性输出一份结构清晰的中文 YAML 记忆文档。
+/**
+ * Unified story text cleaner for ALL summary paths (routine batch, parallel batch,
+ * Focus generation, and star-floor caching):
+ *  1) Strictly applies user's Tag Management (`narrativeExtraction`) rules FIRST
+ *     without inserting `〔p1〕` program markers. If tag rules intentionally exclude
+ *     the entire message, returns `''` (never resurrects excluded tags!).
+ *  2) Optionally strips residual RPG HUD/thinking blocks when `autoStripRpgBlocks` is enabled.
+ */
+export function extractCleanNarrativeText(sourceOrText, {
+  narrativeExtraction = '',
+  autoStripRpgBlocks = true,
+  excludedTags = [],
+  stripBilingual = true,
+} = {}) {
+  const isObj = sourceOrText && typeof sourceOrText === 'object';
+  const raw = String(isObj ? (sourceOrText.text ?? sourceOrText.mes ?? '') : (sourceOrText ?? ''));
+  if (!raw.trim()) return '';
 
-输出结构包含 6 个固定区块：
-1. 大总结（1 段，约 500–900 字）：完整概括本批剧情的起承转合、关键事件、因果推进与阶段结果，保留连贯叙事质感。
-   字段：时间、地点、参与人、概况。
-2. 小总结（约每 5 楼或按自然场景切换分段，每条约 300–600 字）：详细记录连续事件的起因、过程、关键细节与结果。
-   字段：标题、楼层（仅用于内部定位，如 401-405）、时间、地点、参与人、检索线索、经过、知情、信息差（选填）。
-   检索线索写法：写 4–8 个该事件的专有名词、核心物品/技术/法术/组织/地点名及上位概念词（例如同时写“某家族秘术”与具体名称，或同时写“某公司核心协议”与具体代号），方便后续按归属或概念检索；不把高频常驻主角名作为唯一检索线索。
-   知情写法：列出实际知晓该事件的人物名单（若属公开场合写 [公开]）；存在隐瞒、伪装或认知偏差时，在“信息差”中简要写明谁不知情或误以为什么。
-3. 关系演变（仅记录跨阶段的明显转变，忽略日常寒暄或琐碎互动；本批无明显转变时留空 []）：
-   字段：双方、楼层、时间、阶段、变化、知情。
-   对照状态快照中的既有脉络记录新阶段，延续演变历史，不覆盖原有里程碑。
-4. 长期伏笔（跨章节的重要约定、秘密、长期目标、未解悬念；对照状态快照判断已有伏笔是否推进、完结或取消；无变化时留空 []）：
-   字段：标题（更新旧伏笔时沿用原清晰标题）、状态（新增 / 推进 / 完结 / 取消）、楼层、时间、相关人、内容、知情。
-5. 新别称（本批首次明确出现的人物昵称、简称或化名，格式为 正式名: [别称]；无新别称时写 {}）。
-6. DIY（仅在状态快照列出了启用的 DIY 固定字段且本批正文有明确变化时填写；无变化写 []）：
-   字段：区块、对象、字段、更新方式、值、知情、楼层。
+  const hasTagRules = Boolean(
+    narrativeExtraction &&
+    (isNarrativeRegexConfig(narrativeExtraction) ||
+      (typeof narrativeExtraction === 'string' && narrativeExtraction.trim().length > 2) ||
+      (typeof narrativeExtraction === 'object' && Object.keys(narrativeExtraction).length > 0))
+  );
+
+  let text = raw;
+  if (hasTagRules) {
+    try {
+      const src = isObj
+        ? { id: sourceOrText.id ?? sourceOrText.sourceId ?? `f-${sourceOrText.index ?? 0}`, text: raw }
+        : { id: 'story-clean', text: raw };
+      const reading = narrativeReading(src, narrativeExtraction);
+      text = narrativeReadingText(reading, { partLabels: false }).trim();
+      // Tag rules intentionally filtered out everything in this message -> respect it!
+      if (!text) return '';
+    } catch {
+      // Malformed config falls through safely to RPG stripping
+      text = raw;
+    }
+  }
+
+  if (autoStripRpgBlocks) {
+    const cleaned = stripNonStoryRpgBlocks(text, { stripBilingual, extraExcludedTags: excludedTags });
+    // If tag rules already filtered the message, don't resurrect raw excluded content
+    return cleaned || (hasTagRules ? text.trim() : raw.trim());
+  }
+  return text.trim();
+}
+
+export const MEMO2_SUMMARY_SYSTEM_PROMPT = `你是中文剧情记忆整理员。请以「事件」为单位整理本批剧情，输出干净规范的中文 YAML。
+
+核心原则：记忆按「事件」归档演变，而不是按楼层机械切片。请先核对输入中的「已有事件」列表：
+- 若本批剧情延续、推进、反转或完结了某件已有事件，请在「事件更新」中填写对应的「目标事件」编号（如 E1）或原标题，对该事件进行覆盖式演进更新（写清完整演变脉络与最新现状），不另起重复条目。
+- 若本批发生了全新的独立事件，请在「新增事件」中建立新条目。
+- 依据楼层仅用于内部追溯，不用来拆分同一事件。
+
+输出包含以下固定区块（无内容时写 [] 或 {}）：
+1. 事件更新（覆盖式演进更新已有事件）：
+   字段：目标事件（填编号如 E1 或原标题）、标题、状态（进行中 / 已完结 / 已取消）、时间、地点、参与人、检索线索、演变过程（列表，按先后简述关键节点）、经过（合并后的完整叙事与最新进展）、关键原话（可选）、知情人（实际知晓该事件的人物名单，公开场合写 [公开]）、信息差（谁不知情或误以为什么，无则留空）、依据楼层（本批相关楼层，如 588-600）。
+2. 新增事件（本批新发生的独立事件）：
+   字段：标题、状态（进行中 / 已完结）、时间、地点、参与人、检索线索（4–8 个专有名词、物品/技术/组织/地点与上位概念词）、演变过程（列表）、经过（写清起因、过程、条件与结果）、关键原话（可选）、知情人、信息差（选填）、依据楼层。
+3. 关系演变（仅记录跨阶段的明显转变；无明显转变写 []）：
+   字段：双方、依据楼层、时间、阶段、变化、知情人。
+4. 长期伏笔（跨章节的重要约定、秘密、长期目标、未解悬念；对照快照更新已有伏笔的推进/完结/取消状态；无变化写 []）：
+   字段：标题（更新旧伏笔时沿用原标题）、状态（新增 / 推进 / 完结 / 取消）、依据楼层、时间、相关人、内容、知情人。
+5. 新别称（本批首次明确出现的人物昵称、简称或化名，格式 正式名: [别称]；无新别称写 {}）。
+6. DIY（仅在快照列出启用字段且正文有明确变化时填写；无变化写 []）：
+   字段：区块、对象、字段、更新方式、值、知情人、依据楼层。
 
 写作约定：
-- 全文使用简体中文自然叙述，客观忠实于正文，区分事实与推测、计划与完成。
-- 琐碎流水账数值（例如单日小额开销、临时血量、常规战斗骰点、单次小摊销量）留给外部状态系统，不写入记忆档案。
+- 使用简体中文自然叙述，忠实正文，区分事实与推测、提议与落地。
+- 琐碎流水账数值（单日小额开销、血量、常规战斗骰点等）不写入记忆。
 - 直接输出 YAML 内容，可外包 \`\`\`yaml 代码块，不附带额外寒暄。
 
-示例格式（仅为字段结构示例，具体内容按当前故事实际正文填写）：
+示例格式（仅为字段结构示例，具体内容按当前剧情填写）：
 \`\`\`yaml
-大总结:
-  时间: 故事内的起止时间（无明确日期可写阶段描述）
-  地点: [主要场景地点A, 主要场景地点B]
-  参与人: [角色甲, 角色乙]
-  概况: |
-    （500–900字完整概括本批剧情的起承转合、关键事件与阶段结果）
-
-小总结:
-  - 标题: 角色甲向角色乙移交关键物证并达成约定
-    楼层: 101-105
-    时间: 当日深夜
+事件更新:
+  - 目标事件: E1
+    标题: 档案室物证转移与灯塔收网
+    状态: 进行中
+    时间: 第14天 晚间
     地点: 旧城档案室
-    参与人: [角色甲, 角色乙]
-    检索线索: [关键物证, 档案移交, 保密约定, 涉事组织名, 具体物品或协议专名]
+    参与人: [角色甲, 角色乙, 角色丙]
+    检索线索: [关键物证, 档案移交, 南港灯塔, 涉事组织名]
+    演变过程:
+      - 角色乙交出关键物证，两人建立隐秘合作
+      - 涉事组织逼近排查，两人敲定三日后灯塔接头暗号
     经过: |
-      （300–600字完整经过：写清起因、由谁发起、谁接手、关键条件与结果）
-    知情: [角色甲, 角色乙]
-    信息差: 角色丙尚不知晓物证已转移。
+      （覆盖更新后的完整事件经过：交代前情承接、本批推进细节与当前局面）
+    知情人: [角色甲, 角色乙]
+    信息差: 角色丙在门外起疑，尚不知晓暗号与物证去向。
+    依据楼层: 588-600
 
-关系演变:
-  - 双方: [角色甲, 角色乙]
-    楼层: 101-105
-    时间: 当日深夜
-    阶段: 秘密合作与初步互信
-    变化: 角色乙冒风险交出核心物证，两人从彼此试探转入隐秘同盟。
-    知情: [角色甲, 角色乙]
+新增事件:
+  - 标题: 角色甲在码头截获匿名密信
+    状态: 进行中
+    时间: 第14天 深夜
+    地点: 旧城码头
+    参与人: [角色甲]
+    检索线索: [匿名密信, 码头接头, 组织暗线]
+    演变过程:
+      - 角色甲收到匿名警告，得知内部有人泄密
+    经过: |
+      （完整经过：写清起因、细节、条件与结果）
+    知情人: [角色甲]
+    信息差: 角色乙尚未得知密信内容。
+    依据楼层: 601-605
+
+关系演变: []
 
 长期伏笔:
-  - 标题: 涉事组织下周核查失窃档案
+  - 标题: 三日后南港灯塔接头
     状态: 新增
-    楼层: 105
-    时间: 当日深夜
+    依据楼层: 600
+    时间: 第14天 晚间
     相关人: [角色甲, 角色乙]
-    内容: 对方将于下周清点档案室，两人需在此之前补齐替代记录并隐藏交接痕迹。
-    知情: [角色甲, 角色乙]
+    内容: 三日后午夜按暗号交接物证原件。
+    知情人: [角色甲, 角色乙]
 
-新别称:
-  角色全名: [简称或昵称]
-
+新别称: {}
 DIY: []
 \`\`\``;
 
-export const MEMO2_FOCUS_SYSTEM_PROMPT = `你是中文剧情重点精记整理员。用户指定了一段剧情区间并标记了其中的重点楼层（或特定主题），系统同时附带了该区间的既有常规总结脉络与记忆库召回的关联历史档案。请结合前情脉络，高保真提取本次重点剧情的完整记忆档案，输出中文 YAML。
+export const MEMO2_FOCUS_SYSTEM_PROMPT = `你是中文剧情重点事件整理员。用户指定了楼层范围与侧重点，系统已提供该范围过滤后的剧情正文、既有事件索引与关联历史记忆。请围绕用户的侧重点，高保真输出一份「重点事件」中文 YAML。
 
-输出区块为“重点精记”，包含以下固定字段：
+若该内容属于已有事件的深入展开或最新推进，可填写「目标事件」编号（如 E1）以覆盖丰富该事件；否则直接作为独立重点事件记录。
+
+输出区块为「重点事件」，包含以下字段：
+- 目标事件（选填：若对应已有事件则填编号或原标题，全新事件留空）
 - 标题：清晰概括该重点事件。
+- 状态：进行中 / 已完结
 - 时间：事件发生的故事时间。
 - 地点：事件发生地点。
 - 参与人：[人名列表]
-- 检索线索：[6–10 个专有名词、核心物品/功法/技术/地名与上位概念词，方便后续按概念或归属联想召回]
-- 完整经过：以 ★ 重点楼层正文为核心，结合区间常规总结与历史记忆脉络，详尽、无损地还原事件起因、博弈过程、关键转折、行动细节、条件与落地结果，保留高密度细节。
-- 关键原话：从 ★ 重点楼层原文中摘录 2–6 句能直接体现人物立场、承诺、秘密或情感转折的台词（标注说话人）。
-- 知情：[知晓该事件的人物名单，公开事件写 [公开]]
-- 信息差：明确记录谁不知情、被隐瞒了什么或产生了什么误解（无则留空）。
-- 后续影响：该事件对人物关系、既有长期伏笔或后续主线格局造成的直接影响。
+- 检索线索：[6–10 个专有名词、核心物品/技术/组织/地名与上位概念词]
+- 演变过程：[按时间顺序简述该事件的起承转合关键节点]
+- 经过：围绕用户侧重点与重点楼层正文，详尽还原事件起因、博弈过程、关键转折、条件与落地结果。
+- 关键原话：[摘录 2–6 句能直接体现人物立场、承诺、秘密或情感转折的原话，标注说话人]
+- 知情人：[实际知晓该事件的人物名单，公开事件写 [公开]]
+- 信息差：谁不知情、被隐瞒了什么或产生了什么误解（无则留空）。
+- 后续影响：对人物关系、长期伏笔或后续格局的直接影响。
 
 写作约定：
-- 忠实于所提供的正文与关联记忆档案，区分事实与推测、提议与落地。
+- 忠实所提供的正文与记忆脉络，区分事实与推测、提议与落地。
 - 直接输出 YAML 内容，不附带额外寒暄。`;
 
 /**
- * Format batch source messages for Memo 2.0 routine summary, clearly highlighting
- * any `★` starred floors so the model gives them fuller cause-effect & dialogue coverage
- * with zero extra API calls (and anti-bloat cap if >5 floors in one batch are starred).
+ * Format batch source messages for routine summary.
+ * Places user-marked priority floors BOTH inline AND in a dedicated trailing
+ * high-salience section (`## 重点关注楼层`) right before model output so
+ * LLM attention concentrates on those floors without extra API calls.
  */
 export function formatMemo2BatchSourceMessages(visibleSources = [], starredFloors = []) {
   const starByFloor = new Map();
@@ -207,28 +270,109 @@ export function formatMemo2BatchSourceMessages(visibleSources = [], starredFloor
   }
 
   const matchedStarFloors = [];
+  const starredBlocks = [];
   const blocks = [];
   for (const m of visibleSources ?? []) {
+    const body = String(m?.text ?? '').trim();
+    if (!body) continue;
     const who = m.speaker || m.name || (m.role === 'user' || m.isUser ? '玩家' : '剧情');
     const star = starByFloor.get(m.index) ?? (m.id ? starBySourceId.get(String(m.id)) : null);
-    if (star && Number.isInteger(m.index)) matchedStarFloors.push(m.index);
-    const starBadge = star ? '｜★重点标记楼层' : '';
-    const noteLine = star?.note ? `（重点备注：${star.note}）\n` : '';
-    blocks.push(`【第${m.index}楼${starBadge}｜${who}】\n${noteLine}${m.text ?? ''}`);
+    if (star && Number.isInteger(m.index)) {
+      matchedStarFloors.push(m.index);
+      const excerptLimit = matchedStarFloors.length > 5 ? 900 : 2800;
+      const snippet = body.length > excerptLimit ? `${body.slice(0, excerptLimit).trimEnd()}…` : body;
+      const noteLine = star?.note ? `（用户备注：${star.note}）\n` : '';
+      starredBlocks.push(`【重点关注｜第${m.index}楼｜${who}】\n${noteLine}${snippet}`);
+    }
+    const badge = star ? '｜重点关注' : '';
+    const noteLine = star?.note ? `（备注：${star.note}）\n` : '';
+    blocks.push(`【第${m.index}楼${badge}｜${who}】\n${noteLine}${body}`);
   }
 
   let starGuidance = '';
+  let starSalienceBlock = '';
   if (matchedStarFloors.length > 0 && matchedStarFloors.length <= 5) {
-    starGuidance = `本批重点标记楼层：第 ${matchedStarFloors.join('、')} 楼（玩家点亮了 ★ 标记。整理小总结时，请围绕上述重点楼层保留更完整的起因、关键原话要旨、行动条件与结果）。`;
+    starGuidance = `本批用户标记的重点楼层：第 ${matchedStarFloors.join('、')} 楼。请优先精读下方摘出的重点楼层，完整保留其中的因果、关键原话、知情人与信息差。`;
+    starSalienceBlock = starredBlocks.join('\n\n---\n\n');
   } else if (matchedStarFloors.length > 5) {
-    starGuidance = `本批重点标记楼层较多（共 ${matchedStarFloors.length} 楼）：请保持正常分段节奏，优先详写其中发生实质剧情转折、承诺交接或秘密揭露的核心细节。`;
+    starGuidance = `本批用户标记的重点楼层较多（共 ${matchedStarFloors.length} 楼）：请优先详写其中发生实质剧情转折、承诺交接或秘密揭露的核心细节。`;
+    starSalienceBlock = starredBlocks.slice(0, 8).join('\n\n---\n\n');
   }
 
   return {
     sourceText: blocks.join('\n\n---\n\n'),
     starGuidance,
+    starSalienceBlock,
     matchedStarFloors,
   };
+}
+
+/**
+ * Build an indexed lookup of consolidated existing events (`E1..E24`) for both
+ * the summary state snapshot YAML and target-event resolution on parse.
+ */
+export function buildExistingEventIndex(records = {}, sourceMessages = [], dictionary = null, { limit = 20, maxFloorExclusive = Infinity } = {}) {
+  const sourceBlob = (sourceMessages ?? []).map(m => String(m?.text ?? '')).join('\n');
+  const mentionedPeople = new Set();
+  for (const entry of Array.isArray(dictionary?.entries) ? dictionary.entries : []) {
+    if (entry.disabled || entry.kind !== '人物') continue;
+    const names = [entry.name, ...(entry.aliases ?? [])].filter(n => n && n.length >= 2);
+    if (names.some(n => sourceBlob.includes(n))) mentionedPeople.add(foldName(entry.name));
+  }
+  if (!mentionedPeople.size) {
+    const knownActors = new Set(
+      (records.events ?? []).flatMap(e => e?.participants ?? []).filter(n => typeof n === 'string' && n.trim().length >= 2)
+    );
+    for (const actor of knownActors) {
+      if (sourceBlob.includes(actor.trim())) mentionedPeople.add(foldName(actor.trim()));
+    }
+  }
+
+  const eventCards = (Array.isArray(records.events) ? records.events : [])
+    .map(e => (e && !e.category ? { ...e, category: 'events' } : e));
+  const consolidated = consolidateEvolvingEvents(eventCards, { includeFocus: true });
+
+  const scored = consolidated
+    .map(ev => {
+      const fl = ev.sourceFloors ?? [];
+      const maxF = fl.length ? Math.max(...fl) : -1;
+      if (Number.isFinite(maxFloorExclusive) && maxF >= maxFloorExclusive) return null;
+      const actorHits = (ev.participants ?? []).filter(p => mentionedPeople.has(foldName(p))).length;
+      const isOngoing = ev.eventStatus !== '已完结' && ev.eventStatus !== '已取消';
+      const score = (isOngoing ? 6 : 0) + (ev.isFocusEvent ? 4 : 0) + actorHits * 3;
+      return { ev, maxF, score };
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.score - a.score || b.maxF - a.maxF)
+    .slice(0, limit)
+    .sort((a, b) => a.maxF - b.maxF);
+
+  const items = [];
+  const byCode = new Map();
+  const byTitle = new Map();
+
+  for (const [idx, { ev }] of scored.entries()) {
+    const code = `E${idx + 1}`;
+    const title = String(ev.title || recordTitle(ev)).trim();
+    const summaryText = (ev.evolutionSteps?.length ? ev.evolutionSteps.at(-1) : (ev.recallSummary || ev.description || '')).slice(0, 140);
+    const entry = {
+      code,
+      id: ev.id,
+      eventKey: ev.eventKey || ev.id,
+      title,
+      status: ev.eventStatus || '进行中',
+      time: narrativeText(ev.temporal?.occurredAt ?? ev.temporal) || '',
+      participants: (ev.participants ?? []).slice(0, 6),
+      knownBy: (ev.knownBy ?? []).slice(0, 6),
+      summary: summaryText,
+    };
+    items.push(entry);
+    byCode.set(code, entry);
+    const tf = foldName(title);
+    if (tf) byTitle.set(tf, entry);
+  }
+
+  return { items, byCode, byTitle };
 }
 
 /**
@@ -236,12 +380,12 @@ export function formatMemo2BatchSourceMessages(visibleSources = [], starredFloor
  * routine summary model so it can close threads, evolve relationships, and
  * accurately update DIY fields even at 2,000-3,000 floors.
  */
-export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], customModules = [], dictionary = null, { starredFloors = [] } = {}) {
+export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], customModules = [], dictionary = null, { starredFloors = [], existingEventIndex = null } = {}) {
   const sourceBlob = (sourceMessages ?? []).map(m => String(m?.text ?? '')).join('\n');
   const batchFloors = (sourceMessages ?? []).map(m => m?.index).filter(Number.isInteger);
   const minBatchFloor = batchFloors.length ? Math.min(...batchFloors) : Infinity;
   const mentionedPeople = new Set();
-  for (const entry of dictionary?.entries ?? []) {
+  for (const entry of Array.isArray(dictionary?.entries) ? dictionary.entries : []) {
     if (entry.disabled || entry.kind !== '人物') continue;
     const names = [entry.name, ...(entry.aliases ?? [])].filter(n => n && n.length >= 2);
     if (names.some(n => sourceBlob.includes(n))) mentionedPeople.add(foldName(entry.name));
@@ -384,7 +528,10 @@ export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], cus
     limit: 12,
   });
 
+  const eventIdx = existingEventIndex ?? buildExistingEventIndex(records, sourceMessages, dictionary, { maxFloorExclusive: minBatchFloor, limit: 20 });
+
   return renderSummaryStateSnapshot({
+    existingEvents: eventIdx.items,
     recentMacros: macros,
     historicalDirectory,
     activeThreads,

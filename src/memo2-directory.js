@@ -13,7 +13,7 @@
 
 import { estimateUnits } from './utils.js';
 import { sourceFloors, narrativeText, recordTitle } from './product-narrative.js';
-import { synthesizeLegacyMacroWindows } from './memo2-schema.js';
+import { consolidateEvolvingEvents, extractKnownBy, formatFloorSpans } from './memo2-schema.js';
 import { stripProvenanceFloors } from './memo2-yaml.js';
 import { foldName } from './persona-identity.js';
 import { resolveStarredFloors, isCardStarred } from './product-starred-floors.js';
@@ -115,145 +115,66 @@ export function buildEventDirectory(cards = [], {
   const cacheKey = `${arr.length}|${arr[0]?.id ?? ''}|${arr.at(-1)?.id ?? ''}|${starSig}|${ovSig}`;
   if (directoryLru.has(cacheKey)) return directoryLru.get(cacheKey);
 
-  const focusCards = arr.filter(c => c.isFocusArchive);
-  const microEvents = arr.filter(c => c.category === 'events' && !c.isFocusArchive);
-  const nativeMacros = arr.filter(c => c.category === 'summaryView' && c.summaryTier === 'macro');
-
+  const consolidatedEvents = consolidateEvolvingEvents(arr, { includeFocus: true });
   const rows = [];
 
-  // 1. Focus Archives (`重点精记`)
-  for (const fc of focusCards) {
-    const [lo, hi] = cardFloorSpan(fc);
-    const ov = normOverrides[fc.id] ?? {};
-    const hitStars = resolvedStars.filter(s => lo >= 0 && s.floorIndex >= lo && s.floorIndex <= hi).map(s => s.floorIndex);
-    rows.push({
-      id: fc.id,
-      kind: 'focus',
-      startFloor: lo,
-      endFloor: hi,
-      floorLabel: formatFloorLabel(lo, hi),
-      time: cardTime(fc),
-      participants: (fc.participants ?? []).slice(0, 5),
-      summary: eventOneLiner(fc, ov.summary),
-      starred: true,
-      pinned: Boolean(fc.pinned || ov.pinned),
-      hidden: Boolean(ov.hidden),
-      coveredCardIds: [fc.id],
-      starredFloorsInRow: hitStars,
-    });
-  }
-
-  // 2. Starred Micro-Events (`★`重點事件 — includes post-hoc starred older floors!)
-  const standaloneStarredEventIds = new Set();
-  for (const ev of microEvents) {
-    if (!isCardStarred(ev, starredFloorSet)) continue;
-    standaloneStarredEventIds.add(ev.id);
-    const [lo, hi] = cardFloorSpan(ev);
+  // Event-Centric Quick-Reference: ONE clean row per consolidated event (floors shown as internal evidence)
+  for (const ev of consolidatedEvents) {
+    const fl = ev.sourceFloors ?? [];
+    const [lo, hi] = fl.length ? [fl[0], fl.at(-1)] : cardFloorSpan(ev);
     const ov = normOverrides[ev.id] ?? {};
-    const evFloors = sourceFloors(ev);
-    const hitStars = evFloors.filter(f => starredFloorSet.has(f));
+    const hitStars = fl.filter(f => starredFloorSet.has(f));
+    const isFocus = Boolean(ev.isFocusEvent || ev.isFocusArchive || ev.priorityTier === 'focus');
+    const isStarred = isFocus || hitStars.length > 0 || isCardStarred(ev, starredFloorSet);
     rows.push({
       id: ev.id,
-      kind: 'starred',
+      kind: isFocus ? 'focus' : isStarred ? 'starred' : 'event',
       startFloor: lo,
       endFloor: hi,
-      floorLabel: formatFloorLabel(lo, hi),
+      floorLabel: ev.floorSpanText || formatFloorSpans(fl) || formatFloorLabel(lo, hi),
       time: cardTime(ev),
-      participants: (ev.participants ?? []).slice(0, 5),
+      eventStatus: ev.eventStatus || '进行中',
+      participants: (ev.participants ?? []).slice(0, 6),
+      knownBy: (ev.knownBy?.length ? ev.knownBy : extractKnownBy(ev)).slice(0, 6),
       summary: eventOneLiner(ev, ov.summary),
-      starred: true,
-      pinned: Boolean(ov.pinned),
+      starred: isStarred,
+      pinned: Boolean(ev.pinned || ov.pinned),
       hidden: Boolean(ov.hidden),
-      coveredCardIds: [ev.id],
+      redundantWithStarRow: false,
+      coveredCardIds: ev.memberIds?.length ? ev.memberIds : [ev.id],
       starredFloorsInRow: hitStars,
     });
   }
 
-  // 3. Batch-level Quick-Reference Rows (1 concise line per batch across entire archive)
-  const assignedMicroIds = new Set();
-  for (const macro of nativeMacros) {
-    const [lo, hi] = cardFloorSpan(macro);
-    const children = microEvents.filter(m => {
-      const [mLo, mHi] = cardFloorSpan(m);
-      return (macro.eventRefs?.includes(m.id)) || (lo >= 0 && mHi >= lo && mLo <= hi);
-    }).sort((a, b) => cardFloorSpan(a)[0] - cardFloorSpan(b)[0]);
-    for (const ch of children) assignedMicroIds.add(ch.id);
-
-    const ov = normOverrides[macro.id] ?? {};
-    const headlines = children
-      .map(ch => String(recordTitle(ch) ?? '').trim())
-      .filter(Boolean)
-      .slice(0, 3);
-    const autoSummary = headlines.length
-      ? firstCleanSentence(headlines.join('；'), 76)
-      : firstCleanSentence(macro.text ?? macro.description ?? '', 72);
-    const hitStars = resolvedStars.filter(s => lo >= 0 && s.floorIndex >= lo && s.floorIndex <= hi).map(s => s.floorIndex);
-    // Skip redundant batch row if its ONLY child event is already emitted as a standalone `starred` row
-    const allChildrenAlreadyStarredRows = children.length > 0 && children.every(ch => standaloneStarredEventIds.has(ch.id));
-    rows.push({
-      id: macro.id,
-      kind: 'batch',
-      startFloor: lo,
-      endFloor: hi,
-      floorLabel: formatFloorLabel(lo, hi),
-      time: cardTime(macro),
-      participants: (macro.participants ?? []).slice(0, 5),
-      summary: ov.summary || autoSummary || '阶段剧情推进',
-      starred: hitStars.length > 0 || children.some(ch => ch.starred === true),
-      pinned: Boolean(ov.pinned),
-      hidden: Boolean(ov.hidden),
-      redundantWithStarRow: allChildrenAlreadyStarredRows && !ov.summary && !ov.pinned,
-      coveredCardIds: [macro.id, ...children.map(c => c.id)],
-      starredFloorsInRow: hitStars,
-    });
-  }
-
-  // 4. Legacy 1.x fallback: group remaining events without native macro into 20-floor arcs
-  const remainingLegacy = microEvents.filter(m => !assignedMicroIds.has(m.id));
-  if (remainingLegacy.length) {
-    const floors = remainingLegacy.flatMap(sourceFloors).filter(Number.isInteger);
-    if (floors.length) {
-      const arcs = synthesizeLegacyMacroWindows(remainingLegacy, {
-        startFloor: Math.min(...floors),
-        endFloor: Math.max(...floors),
-        windowSize: 20,
+  // Fallback for macro-only archives without any event cards
+  if (!rows.length) {
+    const nativeMacros = arr.filter(c => c.category === 'summaryView' && c.summaryTier === 'macro');
+    for (const macro of nativeMacros) {
+      const [lo, hi] = cardFloorSpan(macro);
+      const ov = normOverrides[macro.id] ?? {};
+      const hitStars = resolvedStars.filter(s => lo >= 0 && s.floorIndex >= lo && s.floorIndex <= hi).map(s => s.floorIndex);
+      rows.push({
+        id: macro.id,
+        kind: 'event',
+        startFloor: lo,
+        endFloor: hi,
+        floorLabel: formatFloorLabel(lo, hi),
+        time: cardTime(macro),
+        eventStatus: '进行中',
+        participants: (macro.participants ?? []).slice(0, 5),
+        knownBy: (macro.participants ?? []).slice(0, 5),
+        summary: ov.summary || firstCleanSentence(macro.text ?? macro.description ?? '', 72) || '剧情记录',
+        starred: hitStars.length > 0,
+        pinned: Boolean(ov.pinned),
+        hidden: Boolean(ov.hidden),
+        redundantWithStarRow: false,
+        coveredCardIds: [macro.id],
+        starredFloorsInRow: hitStars,
       });
-      for (const arc of arcs) {
-        const [lo, hi] = arc.floorRange;
-        const ov = normOverrides[arc.id] ?? {};
-        const arcCards = remainingLegacy.filter(m => {
-          const [, mHi] = cardFloorSpan(m);
-          return mHi >= lo && mHi <= hi;
-        });
-        const headlines = arcCards
-          .sort((a, b) => (b.importanceLevel ?? 3) - (a.importanceLevel ?? 3))
-          .slice(0, 2)
-          .sort((a, b) => cardFloorSpan(a)[0] - cardFloorSpan(b)[0])
-          .map(c => eventOneLiner(c))
-          .join('；');
-        const hitStars = resolvedStars.filter(s => s.floorIndex >= lo && s.floorIndex <= hi).map(s => s.floorIndex);
-        rows.push({
-          id: arc.id,
-          kind: 'batch',
-          synthetic: true,
-          startFloor: lo,
-          endFloor: hi,
-          floorLabel: formatFloorLabel(lo, hi),
-          time: arc.time || '',
-          participants: (arc.participants ?? []).slice(0, 5),
-          summary: ov.summary || firstCleanSentence(headlines || arc.summary, 76) || '阶段剧情记录',
-          starred: hitStars.length > 0,
-          pinned: Boolean(ov.pinned),
-          hidden: Boolean(ov.hidden),
-          redundantWithStarRow: false,
-          coveredCardIds: arc.cardIds ?? [],
-          starredFloorsInRow: hitStars,
-        });
-      }
     }
   }
 
-  const kindRank = { focus: 0, starred: 1, batch: 2 };
+  const kindRank = { focus: 0, starred: 1, event: 2 };
   rows.sort((a, b) =>
     (a.startFloor - b.startFloor) ||
     (a.endFloor - b.endFloor) ||
@@ -266,7 +187,7 @@ export function buildEventDirectory(cards = [], {
 }
 
 function formatColdDirectoryLine(row) {
-  const prefix = (row.pinned || row.kind === 'focus' || row.starred) ? '★ ' : '';
+  const prefix = (row.pinned || row.kind === 'focus') ? '[重点] ' : '';
   const cleanTime = stripProvenanceFloors(row.time || '');
   const actors = (row.participants ?? [])
     .map(p => stripProvenanceFloors(String(p ?? '').trim()))

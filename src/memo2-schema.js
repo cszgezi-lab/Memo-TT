@@ -128,11 +128,66 @@ function normalizeLocation(loc) {
   return String(loc ?? '').trim();
 }
 
+function normalizeEventStatus(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '进行中';
+  if (/^(?:完结|已完结|完成|已完成|结束|已结束|落幕|已落幕|completed)$/i.test(s)) return '已完结';
+  if (/^(?:取消|已取消|作废|中止|canceled)$/i.test(s)) return '已取消';
+  if (/^(?:推进|推进中|延续|进行中|持续|in_progress|active)$/i.test(s)) return '进行中';
+  return s.slice(0, 24);
+}
+
+function normalizeEvolutionSteps(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) {
+    return raw.map(s => String(s ?? '').trim()).filter(Boolean).slice(0, 12);
+  }
+  const text = String(raw).trim();
+  if (!text) return [];
+  return text.split(/\n+/).map(line => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean).slice(0, 12);
+}
+
 /**
- * Convert parsed Memo 2.0 YAML into a valid standard DraftBundle compatible
- * with MemoryRepository, validateDraftBundle, batch management & archives.
+ * Format sorted floor integers into compact disjoint span labels, e.g.:
+ * [401,402,403,588,589,590] -> "第 401–403、588–590 楼"
  */
-export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages = [], customModules = [], starredFloors = [] } = {}) {
+export function formatFloorSpans(floors = []) {
+  const sorted = [...new Set((Array.isArray(floors) ? floors : []).filter(n => Number.isInteger(n) && n >= 0))].sort((a, b) => a - b);
+  if (!sorted.length) return '';
+  const spans = [];
+  let lo = sorted[0], hi = sorted[0];
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] <= hi + 1) hi = sorted[i];
+    else { spans.push([lo, hi]); lo = sorted[i]; hi = sorted[i]; }
+  }
+  spans.push([lo, hi]);
+  const shown = spans.slice(0, 5).map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join('、');
+  return `第 ${shown}${spans.length > 5 ? ' 等' : ''} 楼`;
+}
+
+function resolveTargetEvent(targetSpec, existingEventIndex) {
+  if (!targetSpec || !existingEventIndex) return null;
+  const raw = String(targetSpec).trim();
+  if (!raw) return null;
+  const upper = raw.toUpperCase();
+  if (existingEventIndex.byCode?.has(upper)) return existingEventIndex.byCode.get(upper);
+  const codeHit = /\b(E\d+)\b/i.exec(raw);
+  if (codeHit && existingEventIndex.byCode?.has(codeHit[1].toUpperCase())) {
+    return existingEventIndex.byCode.get(codeHit[1].toUpperCase());
+  }
+  const folded = foldName(raw);
+  if (existingEventIndex.byTitle?.has(folded)) return existingEventIndex.byTitle.get(folded);
+  for (const [titleKey, meta] of existingEventIndex.byTitle?.entries() ?? []) {
+    if (titleKey.length >= 4 && (titleKey.includes(folded) || folded.includes(titleKey))) return meta;
+  }
+  return null;
+}
+
+/**
+ * Convert parsed Memo 2.0/2.2 Event-Centric YAML into a valid standard DraftBundle
+ * compatible with MemoryRepository, validateDraftBundle, batch management & archives.
+ */
+export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages = [], customModules = [], starredFloors = [], existingEventIndex = null } = {}) {
   if (parsed?._format === 'legacy_json' && parsed.rawBundle) {
     return clone(parsed.rawBundle);
   }
@@ -166,49 +221,69 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
   const entityFactChanges = [];
   const awarenessChanges = [];
 
-  // 1. 小总结 -> events (summaryTier: 'micro')
-  for (const [idx, micro] of (parsed?.microSummaries ?? []).entries()) {
-    const body = String(micro.body ?? '').trim();
-    const title = String(micro.title ?? '').trim() || body.slice(0, 28);
-    if (!body && !title) continue;
-    const refs = matchSourceRefs(micro.floors, sourceMessages);
+  const pushEventRecord = (rawEv, idx, isUpdate = false) => {
+    const body = String(rawEv.body ?? rawEv.summary ?? '').trim();
+    const targetMeta = resolveTargetEvent(rawEv.targetEvent, existingEventIndex);
+    const title = String(rawEv.title ?? '').trim() || targetMeta?.title || body.slice(0, 28);
+    if (!body && !title) return;
+    const refs = matchSourceRefs(rawEv.floors, sourceMessages);
     const refFloors = refs.map(r => {
       const m = sourceMessages.find(s => s.id === r.sourceId);
       return m?.index;
     }).filter(Number.isInteger);
-    const participants = parseInlineList(micro.participants);
-    const searchCues = parseInlineList(micro.searchCues);
-    const knownBy = parseInlineList(micro.knownBy);
-    const infoGap = String(micro.infoGap ?? '').trim();
-    const location = normalizeLocation(micro.location);
-    const time = String(micro.time ?? '').trim();
-    const id = stableRecordId('m2-micro', [minFloor, maxFloor, idx, title, refs.map(r => r.sourceId)]);
+    const participants = parseInlineList(rawEv.participants);
+    const searchCues = parseInlineList(rawEv.searchCues);
+    const knownBy = parseInlineList(rawEv.knownBy);
+    const infoGap = String(rawEv.infoGap ?? '').trim();
+    const location = normalizeLocation(rawEv.location);
+    const time = String(rawEv.time ?? '').trim();
+    const evolutionSteps = normalizeEvolutionSteps(rawEv.evolution);
+    const keyDialogues = parseInlineList(rawEv.keyDialogues);
+    const eventStatus = normalizeEventStatus(rawEv.status);
+    const eventKey = targetMeta?.eventKey || stableRecordId('evk', [foldName(title) || idx, minFloor]);
+    const id = stableRecordId(isUpdate ? 'm2-ev-upd' : 'm2-micro', [minFloor, maxFloor, idx, eventKey, title, refs.map(r => r.sourceId)]);
     const hasStar = refFloors.some(f => starredFloorSet.has(f));
     events.push({
       id,
       memo2Version: 2,
       summaryTier: 'micro',
+      eventKey,
+      ...(targetMeta?.id ? { updatesEventId: targetMeta.id } : {}),
+      eventStatus,
+      ...(evolutionSteps.length ? { evolutionSteps } : {}),
+      ...(keyDialogues.length ? { focusDialogues: keyDialogues } : {}),
       ...(hasStar ? { starred: true } : {}),
       title,
-      description: body || title,
-      recallSummary: body.length > 180 ? `${body.slice(0, 180).trimEnd()}…` : (body || title),
-      participants,
+      description: body || evolutionSteps.join('\n') || title,
+      recallSummary: (body || evolutionSteps.at(-1) || title).length > 180
+        ? `${(body || evolutionSteps.at(-1) || title).slice(0, 180).trimEnd()}…`
+        : (body || evolutionSteps.at(-1) || title),
+      participants: participants.length ? participants : (targetMeta?.participants ?? []),
       location: location || undefined,
       temporal: time ? { occurredAt: time } : undefined,
       tags: searchCues,
       searchCues,
-      knownBy: knownBy.length ? knownBy : (participants.length ? [...participants] : []),
+      knownBy: knownBy.length ? knownBy : (participants.length ? [...participants] : (targetMeta?.knownBy ?? [])),
       ...(infoGap ? { infoGap } : {}),
       floorRange: refFloors.length ? [Math.min(...refFloors), Math.max(...refFloors)] : [minFloor, maxFloor],
-      state: 'completed',
+      state: eventStatus === '已完结' ? 'completed' : eventStatus === '已取消' ? 'canceled' : 'accepted',
       epistemicStatus: 'observed',
       perspective: 'third_person',
       importance: hasStar ? 10 : 7,
       sourceRefs: refs,
     });
+  };
+
+  // 1A. 事件更新（覆盖式演进更新已有事件）
+  for (const [idx, upd] of (parsed?.eventUpdates ?? []).entries()) {
+    pushEventRecord(upd, idx, true);
+  }
+  // 1B. 新增事件（同时兼容旧版小总结）
+  for (const [idx, micro] of (parsed?.microSummaries ?? []).entries()) {
+    pushEventRecord(micro, idx, Boolean(micro.targetEvent));
   }
 
-  // 2. 大总结 -> summaryView (summaryTier: 'macro', anchored to whole batch)
+  // 2. 批次锚点（仅供旧存档兼容与覆盖校验；不向用户展示“大总结”）
   const macro = parsed?.macroSummary;
   const macroText = String(macro?.summary ?? '').trim() ||
     events.map(e => `${e.title}：${e.recallSummary}`).join('\n').trim();
@@ -228,7 +303,7 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
       summaryTier: 'macro',
       floorIndex: maxFloor,
       floorRange: [minFloor, maxFloor],
-      title: macroTime ? `阶段大总结 · ${macroTime}` : '阶段大总结',
+      title: macroTime ? `阶段脉络 · ${macroTime}` : '阶段脉络',
       text: macroText,
       description: macroText,
       participants: macroParticipants,
@@ -435,8 +510,171 @@ export function cleanLegacyCharacterFacts(factCards, { query = '', limit = 6 } =
 }
 
 /**
+ * Consolidate event-centric overwriting updates (plus Focus high-weight events)
+ * into ONE clean evolving Event record per real-world storyline, while keeping
+ * immutable per-batch records intact for lossless batch rollback/deletion.
+ * 100% backward-compatible with legacy Memo 1.x / 2.0 event archives.
+ */
+export function consolidateEvolvingEvents(cards = [], { includeFocus = true } = {}) {
+  const rawEvents = (Array.isArray(cards) ? cards : []).filter(c =>
+    c &&
+    c.category === 'events' &&
+    !['retracted', 'superseded'].includes(c.lifecycleState) &&
+    (includeFocus || !c.isFocusArchive)
+  );
+  if (!rawEvents.length) return [];
+
+  const floorMemo = new WeakMap();
+  const floorsOf = c => {
+    let fl = floorMemo.get(c);
+    if (!fl) {
+      fl = sourceFloors(c).filter(Number.isInteger);
+      if (!fl.length && Array.isArray(c.floorRange) && c.floorRange.length >= 2) {
+        const lo = Number(c.floorRange[0]), hi = Number(c.floorRange[1]);
+        if (Number.isInteger(lo) && Number.isInteger(hi) && hi >= lo) {
+          const cap = Math.min(hi, lo + 200);
+          fl = [];
+          for (let i = lo; i <= cap; i++) fl.push(i);
+        }
+      }
+      floorMemo.set(c, fl);
+    }
+    return fl;
+  };
+  const maxFloorOf = c => {
+    const fl = floorsOf(c);
+    return fl.length ? Math.max(...fl) : -1;
+  };
+  const minFloorOf = c => {
+    const fl = floorsOf(c);
+    return fl.length ? Math.min(...fl) : -1;
+  };
+
+  // Sort chronologically so parent events are registered before overwriting updates
+  const ordered = [...rawEvents].sort((a, b) =>
+    (minFloorOf(a) - minFloorOf(b)) ||
+    (maxFloorOf(a) - maxFloorOf(b)) ||
+    ((a.updatedAt ?? a.createdAt ?? 0) - (b.updatedAt ?? b.createdAt ?? 0))
+  );
+
+  const byIdToBucket = new Map();
+  const byKeyToBucket = new Map();
+  const byTitleToBucket = new Map();
+  const buckets = [];
+
+  for (const card of ordered) {
+    let bucket = null;
+    if (card.updatesEventId && byIdToBucket.has(card.updatesEventId)) {
+      bucket = byIdToBucket.get(card.updatesEventId);
+    } else if (card.eventKey && byKeyToBucket.has(card.eventKey)) {
+      bucket = byKeyToBucket.get(card.eventKey);
+    } else if (card.targetEventTitle) {
+      const tf = foldName(card.targetEventTitle);
+      if (tf && byTitleToBucket.has(tf)) bucket = byTitleToBucket.get(tf);
+    }
+
+    if (!bucket) {
+      bucket = { members: [] };
+      buckets.push(bucket);
+    }
+    bucket.members.push(card);
+    if (card.id) byIdToBucket.set(card.id, bucket);
+    if (card.eventKey) byKeyToBucket.set(card.eventKey, bucket);
+    const titleKey = foldName(recordTitle(card));
+    if (titleKey && titleKey.length >= 3) byTitleToBucket.set(titleKey, bucket);
+  }
+
+  return buckets.map(bucket => {
+    if (bucket.members.length === 1) {
+      const only = bucket.members[0];
+      const fl = floorsOf(only);
+      return {
+        ...only,
+        sourceFloors: fl,
+        floorSpanText: formatFloorSpans(fl),
+        knownBy: extractKnownBy(only),
+        infoGap: extractInfoGap(only),
+        eventStatus: only.eventStatus || (only.state === 'completed' ? '已完结' : only.state === 'canceled' ? '已取消' : '进行中'),
+        evolutionSteps: Array.isArray(only.evolutionSteps) ? only.evolutionSteps : [],
+        isFocusEvent: Boolean(only.isFocusArchive || only.priorityTier === 'focus'),
+        revisionCount: 1,
+        memberIds: [only.id],
+      };
+    }
+
+    const sorted = [...bucket.members].sort((a, b) =>
+      (maxFloorOf(a) - maxFloorOf(b)) ||
+      (Number(Boolean(a.isFocusArchive)) - Number(Boolean(b.isFocusArchive))) ||
+      ((a.updatedAt ?? a.createdAt ?? 0) - (b.updatedAt ?? b.createdAt ?? 0))
+    );
+    const latest = sorted.at(-1);
+    const focusMember = [...sorted].reverse().find(m => m.isFocusArchive || m.priorityTier === 'focus');
+    const allFloors = [...new Set(sorted.flatMap(floorsOf))].sort((a, b) => a - b);
+    const participants = [...new Set(sorted.flatMap(m => m.participants ?? []).filter(Boolean))];
+    const searchCues = [...new Set(sorted.flatMap(m => [...(m.searchCues ?? []), ...(m.tags ?? [])]).filter(Boolean))];
+    const focusDialogues = [...new Set(sorted.flatMap(m => m.focusDialogues ?? []).filter(Boolean))];
+    const knownByLatest = extractKnownBy(latest);
+    const knownBy = knownByLatest.length
+      ? knownByLatest
+      : [...new Set(sorted.flatMap(extractKnownBy))];
+    const infoGap = extractInfoGap(latest) || sorted.map(extractInfoGap).filter(Boolean).at(-1) || '';
+
+    // Merge evolution steps: if latest provides a full multi-step evolution, keep it;
+    // otherwise synthesize chronological milestones from each member.
+    let evolutionSteps = [];
+    if (Array.isArray(latest.evolutionSteps) && latest.evolutionSteps.length >= 2) {
+      evolutionSteps = latest.evolutionSteps;
+    } else {
+      const seenStep = new Set();
+      for (const m of sorted) {
+        const steps = Array.isArray(m.evolutionSteps) && m.evolutionSteps.length
+          ? m.evolutionSteps
+          : [String(m.recallSummary || m.description || '').trim().slice(0, 140)];
+        for (const st of steps) {
+          const clean = String(st ?? '').trim();
+          if (!clean || seenStep.has(clean)) continue;
+          seenStep.add(clean);
+          evolutionSteps.push(clean);
+        }
+      }
+    }
+
+    const chosenBody = String(latest.description || focusMember?.description || latest.recallSummary || '').trim();
+    const chosenTitle = String(latest.title || focusMember?.title || recordTitle(latest)).trim();
+    return {
+      ...latest,
+      id: latest.id,
+      eventKey: latest.eventKey || sorted[0].eventKey || sorted[0].id,
+      title: chosenTitle,
+      description: chosenBody,
+      recallSummary: chosenBody.length > 180 ? `${chosenBody.slice(0, 180).trimEnd()}…` : chosenBody,
+      participants,
+      searchCues,
+      tags: searchCues,
+      knownBy,
+      infoGap,
+      focusDialogues,
+      evolutionSteps,
+      eventStatus: latest.eventStatus || (latest.state === 'completed' ? '已完结' : latest.state === 'canceled' ? '已取消' : '进行中'),
+      isFocusArchive: Boolean(focusMember),
+      isFocusEvent: Boolean(focusMember),
+      priorityTier: focusMember ? 'focus' : latest.priorityTier,
+      pinned: sorted.some(m => Boolean(m.pinned)),
+      starred: sorted.some(m => Boolean(m.starred)),
+      importance: Math.max(...sorted.map(m => Number(m.importance) || 7)),
+      importanceLevel: Math.max(...sorted.map(m => Number(m.importanceLevel) || 3)),
+      sourceFloors: allFloors,
+      floorRange: allFloors.length ? [allFloors[0], allFloors.at(-1)] : latest.floorRange,
+      floorSpanText: formatFloorSpans(allFloors),
+      revisionCount: sorted.length,
+      memberIds: sorted.map(m => m.id),
+    };
+  });
+}
+
+/**
  * Group legacy 1.x events into synthetic warm-tier macro summaries when a
- * floor window lacks native Memo 2.0 `大总结` cards.
+ * floor window lacks native Memo 2.0 macro cards.
  */
 export function synthesizeLegacyMacroWindows(cards, { startFloor, endFloor, windowSize = 20 } = {}) {
   const floorCache = new WeakMap();

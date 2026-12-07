@@ -325,7 +325,7 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
     ${personCategory('relations', '关系与约定', `${relationThreads.length} 组关系 · ${currentCommitments.length} 项约定`, relations)}
     ${personCategory('experience', '经历与知情', `${experiences.length} 段经历 · ${awareness.length} 条知情`, experience)}
     ${personCategory('voice', '心迹与台词', `${group.diaries.length} 条心迹 · ${group.dialogues.length} 句台词`, voice)}
-    ${custom}<button type="button" data-people-add="module">新增模块</button>
+    ${custom}
     ${personCategory('management', '管理', '归属、合并与删除', management)}
   </div>`;
 }

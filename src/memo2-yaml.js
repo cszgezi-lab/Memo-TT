@@ -5,6 +5,14 @@
  */
 
 const TOP_SECTION_ALIASES = new Map([
+  ['事件更新', 'eventUpdates'],
+  ['更新事件', 'eventUpdates'],
+  ['已有事件更新', 'eventUpdates'],
+  ['eventUpdates', 'eventUpdates'],
+  ['新增事件', 'microSummaries'],
+  ['事件', 'microSummaries'],
+  ['事件记录', 'microSummaries'],
+  ['events', 'microSummaries'],
   ['大总结', 'macroSummary'],
   ['批次大总结', 'macroSummary'],
   ['阶段大总结', 'macroSummary'],
@@ -30,34 +38,44 @@ const TOP_SECTION_ALIASES = new Map([
   ['diy', 'diyUpdates'],
   ['自定义字段', 'diyUpdates'],
   ['diyUpdates', 'diyUpdates'],
+  ['重点', 'focusArchive'],
+  ['重点事件', 'focusArchive'],
   ['重点精记', 'focusArchive'],
   ['精记', 'focusArchive'],
   ['focusArchive', 'focusArchive'],
 ]);
 
+const EVENT_FIELD_ALIASES = new Map([
+  ['目标', 'targetEvent'], ['目标事件', 'targetEvent'], ['对应事件', 'targetEvent'], ['事件编号', 'targetEvent'], ['targetEvent', 'targetEvent'],
+  ['标题', 'title'], ['事件', 'title'], ['事件名', 'title'], ['title', 'title'],
+  ['状态', 'status'], ['事件状态', 'status'], ['进度', 'status'], ['status', 'status'],
+  ['楼层', 'floors'], ['依据', 'floors'], ['依据楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+  ['时间', 'time'], ['故事时间', 'time'], ['time', 'time'],
+  ['地点', 'location'], ['location', 'location'],
+  ['参与人', 'participants'], ['参与人物', 'participants'], ['人物', 'participants'], ['participants', 'participants'],
+  ['检索线索', 'searchCues'], ['线索', 'searchCues'], ['标签', 'searchCues'], ['关键词', 'searchCues'], ['searchCues', 'searchCues'],
+  ['演变', 'evolution'], ['演变过程', 'evolution'], ['脉络', 'evolution'], ['时间轴', 'evolution'], ['evolution', 'evolution'],
+  ['经过', 'body'], ['完整经过', 'body'], ['详情', 'body'], ['内容', 'body'], ['概述', 'body'], ['现状', 'body'], ['body', 'body'],
+  ['关键原话', 'keyDialogues'], ['原话', 'keyDialogues'], ['关键台词', 'keyDialogues'], ['关键对话', 'keyDialogues'], ['keyDialogues', 'keyDialogues'],
+  ['知情', 'knownBy'], ['知情人', 'knownBy'], ['知情者', 'knownBy'], ['knownBy', 'knownBy'],
+  ['信息差', 'infoGap'], ['隐瞒', 'infoGap'], ['隐瞒与偏差', 'infoGap'], ['infoGap', 'infoGap'],
+  ['后续影响', 'aftermath'], ['影响', 'aftermath'], ['aftermath', 'aftermath'],
+]);
+
 const SECTION_FIELD_ALIASES = Object.freeze({
+  eventUpdates: EVENT_FIELD_ALIASES,
   macroSummary: new Map([
     ['时间', 'time'], ['故事时间', 'time'], ['time', 'time'],
     ['地点', 'location'], ['主要地点', 'location'], ['location', 'location'],
     ['参与人', 'participants'], ['主要人物', 'participants'], ['参与人物', 'participants'], ['participants', 'participants'],
     ['概况', 'summary'], ['经过', 'summary'], ['大纲', 'summary'], ['内容', 'summary'], ['summary', 'summary'],
-    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+    ['楼层', 'floors'], ['依据楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
     ['检索线索', 'searchCues'], ['关键词', 'searchCues'], ['searchCues', 'searchCues'],
   ]),
-  microSummaries: new Map([
-    ['标题', 'title'], ['事件', 'title'], ['title', 'title'],
-    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
-    ['时间', 'time'], ['故事时间', 'time'], ['time', 'time'],
-    ['地点', 'location'], ['location', 'location'],
-    ['参与人', 'participants'], ['参与人物', 'participants'], ['人物', 'participants'], ['participants', 'participants'],
-    ['检索线索', 'searchCues'], ['线索', 'searchCues'], ['标签', 'searchCues'], ['关键词', 'searchCues'], ['searchCues', 'searchCues'],
-    ['经过', 'body'], ['详情', 'body'], ['内容', 'body'], ['概述', 'body'], ['body', 'body'],
-    ['知情', 'knownBy'], ['知情人', 'knownBy'], ['知情者', 'knownBy'], ['knownBy', 'knownBy'],
-    ['信息差', 'infoGap'], ['隐瞒', 'infoGap'], ['隐瞒与偏差', 'infoGap'], ['infoGap', 'infoGap'],
-  ]),
+  microSummaries: EVENT_FIELD_ALIASES,
   relationshipShifts: new Map([
     ['双方', 'pair'], ['人物', 'pair'], ['关系双方', 'pair'], ['pair', 'pair'],
-    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+    ['楼层', 'floors'], ['依据楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
     ['时间', 'time'], ['time', 'time'],
     ['阶段', 'stage'], ['关系阶段', 'stage'], ['当前阶段', 'stage'], ['stage', 'stage'],
     ['变化', 'change'], ['演变', 'change'], ['说明', 'change'], ['原因', 'change'], ['change', 'change'],
@@ -66,7 +84,7 @@ const SECTION_FIELD_ALIASES = Object.freeze({
   longThreads: new Map([
     ['标题', 'title'], ['线索', 'title'], ['约定', 'title'], ['title', 'title'],
     ['状态', 'status'], ['进度', 'status'], ['status', 'status'],
-    ['楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
+    ['楼层', 'floors'], ['依据楼层', 'floors'], ['来源楼层', 'floors'], ['floors', 'floors'],
     ['时间', 'time'], ['时间点', 'time'], ['time', 'time'],
     ['相关人', 'participants'], ['参与人', 'participants'], ['人物', 'participants'], ['participants', 'participants'],
     ['内容', 'content'], ['详情', 'content'], ['说明', 'content'], ['进展', 'content'], ['content', 'content'],
@@ -81,22 +99,10 @@ const SECTION_FIELD_ALIASES = Object.freeze({
     ['知情', 'knownBy'], ['知情人', 'knownBy'], ['knownBy', 'knownBy'],
     ['楼层', 'floors'], ['floors', 'floors'],
   ]),
-  focusArchive: new Map([
-    ['标题', 'title'], ['主题', 'title'], ['title', 'title'],
-    ['时间', 'time'], ['故事时间', 'time'], ['time', 'time'],
-    ['地点', 'location'], ['location', 'location'],
-    ['参与人', 'participants'], ['参与人物', 'participants'], ['participants', 'participants'],
-    ['检索线索', 'searchCues'], ['线索', 'searchCues'], ['标签', 'searchCues'], ['searchCues', 'searchCues'],
-    ['完整经过', 'body'], ['经过', 'body'], ['详情', 'body'], ['内容', 'body'], ['body', 'body'],
-    ['关键原话', 'keyDialogues'], ['原话', 'keyDialogues'], ['关键台词', 'keyDialogues'], ['关键对话', 'keyDialogues'], ['keyDialogues', 'keyDialogues'],
-    ['知情', 'knownBy'], ['知情人', 'knownBy'], ['knownBy', 'knownBy'],
-    ['信息差', 'infoGap'], ['infoGap', 'infoGap'],
-    ['后续影响', 'aftermath'], ['影响', 'aftermath'], ['aftermath', 'aftermath'],
-    ['楼层', 'floors'], ['floors', 'floors'],
-  ]),
+  focusArchive: EVENT_FIELD_ALIASES,
 });
 
-const LIST_FIELDS = new Set(['participants', 'searchCues', 'knownBy', 'pair', 'keyDialogues']);
+const LIST_FIELDS = new Set(['participants', 'searchCues', 'knownBy', 'pair', 'keyDialogues', 'evolution']);
 const OPTIONAL_LIST_FIELDS = new Set(['location']);
 const PROSE_FIELDS = new Set(['summary', 'body', 'change', 'content', 'infoGap', 'aftermath', 'value']);
 
@@ -198,6 +204,7 @@ function normalizeJsonResult(obj) {
   }
   const out = {
     _format: 'memo2_json',
+    eventUpdates: [],
     macroSummary: null,
     microSummaries: [],
     relationshipShifts: [],
@@ -263,6 +270,7 @@ export function parseMemo2Yaml(rawText) {
 
   const result = {
     _format: 'memo2_yaml',
+    eventUpdates: [],
     macroSummary: null,
     microSummaries: [],
     relationshipShifts: [],
@@ -478,7 +486,7 @@ export function parseMemo2Yaml(rawText) {
         if (normalized) return normalized;
       } catch { /* fall through */ }
     }
-    throw new Error('未识别到 Memo 2.0 固定 YAML 区块（如 大总结 / 小总结 / 重点精记）');
+    throw new Error('未识别到有效的 YAML 记忆区块（如 事件更新 / 新增事件 / 重点事件）');
   }
 
   return result;
@@ -536,22 +544,24 @@ export function renderRecallYaml({
   blocks.push(metaLines.join('\n'));
 
   if (focusArchives.length) {
-    const lines = ['重点精记:'];
+    const lines = ['重点事件:'];
     for (const item of focusArchives) {
       lines.push(`  - 标题: ${stripProvenanceFloors(item.title || '重点事件')}`);
       for (const [k, v] of [
+        ['状态', item.status],
         ['时间', item.time],
         ['地点', item.location],
         ['参与人', item.participants],
-        ['完整经过', item.body],
+        ['演变过程', item.evolutionSteps],
+        ['经过', item.body],
         ['关键原话', item.keyDialogues],
-        ['知情', item.knownBy?.length ? item.knownBy : null],
+        ['知情人', item.knownBy?.length ? item.knownBy : null],
         ['信息差', item.infoGap],
         ['后续影响', item.aftermath],
       ]) {
         if (!v || (Array.isArray(v) && !v.length)) continue;
-        if (k === '关键原话' && Array.isArray(v)) {
-          lines.push('    关键原话:');
+        if ((k === '关键原话' || k === '演变过程') && Array.isArray(v)) {
+          lines.push(`    ${k}:`);
           for (const q of v) lines.push(`      - ${stripProvenanceFloors(q)}`);
         } else {
           const rendered = yamlField(k, v, 4);
@@ -563,9 +573,9 @@ export function renderRecallYaml({
   }
 
   if (hotMicros.length || warmMacros.length) {
-    const lines = ['近期剧情:'];
+    const lines = ['近期事件:'];
     if (warmMacros.length) {
-      lines.push('  阶段概况:');
+      lines.push('  阶段脉络:');
       for (const macro of warmMacros) {
         lines.push(`    - 时间: ${stripProvenanceFloors(macro.time || '近期阶段')}`);
         for (const [k, v] of [['地点', macro.location], ['参与人', macro.participants], ['概况', macro.summary]]) {
@@ -575,19 +585,28 @@ export function renderRecallYaml({
       }
     }
     if (hotMicros.length) {
-      lines.push('  近期细节:');
+      lines.push('  核心事件:');
       for (const micro of hotMicros) {
         lines.push(`    - 标题: ${stripProvenanceFloors(micro.title || '近期事件')}`);
         for (const [k, v] of [
+          ['状态', micro.status],
           ['时间', micro.time],
           ['地点', micro.location],
           ['参与人', micro.participants],
+          ['演变过程', micro.evolutionSteps],
           ['经过', micro.body],
-          ['知情', micro.knownBy?.length ? micro.knownBy : null],
+          ['关键原话', micro.keyDialogues],
+          ['知情人', micro.knownBy?.length ? micro.knownBy : null],
           ['信息差', micro.infoGap],
         ]) {
-          const rendered = yamlField(k, v, 6);
-          if (rendered) lines.push(rendered);
+          if (!v || (Array.isArray(v) && !v.length)) continue;
+          if ((k === '演变过程' || k === '关键原话') && Array.isArray(v)) {
+            lines.push(`      ${k}:`);
+            for (const q of v) lines.push(`        - ${stripProvenanceFloors(q)}`);
+          } else {
+            const rendered = yamlField(k, v, 6);
+            if (rendered) lines.push(rendered);
+          }
         }
       }
     }
@@ -668,19 +687,27 @@ export function renderRecallYaml({
   }
 
   if (coldItems.length) {
-    const lines = ['远期关联记忆:'];
+    const lines = ['远期关联事件:'];
     for (const item of coldItems) {
       lines.push(`  - 标题: ${stripProvenanceFloors(item.title || '历史事件')}`);
       for (const [k, v] of [
+        ['状态', item.status],
         ['时间', item.time],
         ['地点', item.location],
         ['参与人', item.participants],
+        ['演变过程', item.evolutionSteps],
         ['经过', item.body],
-        ['知情', item.knownBy?.length ? item.knownBy : null],
+        ['知情人', item.knownBy?.length ? item.knownBy : null],
         ['信息差', item.infoGap],
       ]) {
-        const rendered = yamlField(k, v, 4);
-        if (rendered) lines.push(rendered);
+        if (!v || (Array.isArray(v) && !v.length)) continue;
+        if (k === '演变过程' && Array.isArray(v)) {
+          lines.push('    演变过程:');
+          for (const q of v) lines.push(`      - ${stripProvenanceFloors(q)}`);
+        } else {
+          const rendered = yamlField(k, v, 4);
+          if (rendered) lines.push(rendered);
+        }
       }
     }
     blocks.push(lines.join('\n'));
@@ -691,7 +718,7 @@ export function renderRecallYaml({
       .map(line => stripProvenanceFloors(String(line ?? '')).trim())
       .filter(Boolean);
     if (cleanLines.length) {
-      const lines = ['远期大事速查:'];
+      const lines = ['远期速查:'];
       for (const line of cleanLines) {
         lines.push(`  - ${line}`);
       }
@@ -711,6 +738,7 @@ export function renderRecallYaml({
  * threads closed, how relationships evolved, and what DIY fields hold now.
  */
 export function renderSummaryStateSnapshot({
+  existingEvents = [],
   recentMacros = [],
   historicalDirectory = [],
   activeThreads = [],
@@ -719,8 +747,24 @@ export function renderSummaryStateSnapshot({
   diyDefinitions = [],
 } = {}) {
   const parts = [];
-  if (recentMacros.length) {
-    const lines = ['前情大总结锚点:'];
+  if (existingEvents.length) {
+    const lines = ['已有事件:'];
+    for (const ev of existingEvents) {
+      lines.push(`  - 编号: ${ev.code}`);
+      lines.push(`    标题: ${ev.title}`);
+      if (ev.status) lines.push(`    状态: ${ev.status}`);
+      if (ev.time) lines.push(`    时间: ${ev.time}`);
+      if (ev.participants?.length) lines.push(`    参与人: ${yamlInlineList(ev.participants)}`);
+      if (ev.knownBy?.length) lines.push(`    知情人: ${yamlInlineList(ev.knownBy)}`);
+      if (ev.summary) {
+        const sLine = yamlField('现状概要', ev.summary, 4, { stripFloors: false });
+        if (sLine) lines.push(sLine);
+      }
+    }
+    parts.push(lines.join('\n'));
+  }
+  if (recentMacros.length && !existingEvents.length) {
+    const lines = ['前情锚点:'];
     for (const m of recentMacros) {
       lines.push(`  - 时间: ${m.time || '前一批次'}`);
       const sLine = yamlField('要点', m.summary, 4, { stripFloors: false });
@@ -729,7 +773,7 @@ export function renderSummaryStateSnapshot({
     parts.push(lines.join('\n'));
   }
   if (historicalDirectory.length) {
-    const lines = ['相关历史大事速查（供核对前情与跨百楼呼应，已存在旧事件无需重复建档）:'];
+    const lines = ['历史事件速查（供核对跨百楼呼应）:'];
     for (const row of historicalDirectory) {
       lines.push(`  - ${String(row ?? '').trim()}`);
     }

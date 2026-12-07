@@ -21,6 +21,7 @@ import { parseModuleField, activeModules } from './product-custom-modules.js';
 import { renderRecallYaml, stripProvenanceFloors } from './memo2-yaml.js';
 import {
   cleanLegacyCharacterFacts,
+  consolidateEvolvingEvents,
   extractKnownBy,
   extractInfoGap,
   isTerminalThreadState,
@@ -852,7 +853,7 @@ async function scoreColdAndFocusCandidates({
       }
       if (score > 0) {
         score *= 1.55;
-        reasons.push('★重点标记事件');
+        reasons.push('重点标记事件');
       }
     }
 
@@ -1074,12 +1075,13 @@ export async function recallMemoryMemo2(cards, query, settings, {
   const activeStateBudget = Math.max(1000, Number(settings.activeStateBudgetUnits) || 3000);
   const coldBudget = Math.max(1000, Number(settings.coldRecallBudgetUnits) || 3500);
 
-  // Partition cards into Focus, Hot, Warm, Cold
-  const focusCards = activeCards.filter(c => c.isFocusArchive);
+  // Consolidate overwriting event updates so each real-world storyline exists ONCE across Hot/Warm/Cold
+  const consolidatedEvents = consolidateEvolvingEvents(activeCards, { includeFocus: true });
+  const focusCards = consolidatedEvents.filter(c => c.isFocusEvent || c.isFocusArchive || c.priorityTier === 'focus');
   const nativeMacros = activeCards.filter(c => c.category === 'summaryView' && c.summaryTier === 'macro');
-  const microEvents = activeCards.filter(c => c.category === 'events' && !c.isFocusArchive);
+  const microEvents = consolidatedEvents.filter(c => !(c.isFocusEvent || c.isFocusArchive || c.priorityTier === 'focus'));
 
-  // --- TIER 1A: HOT (Recent ~25 rounds, full rich `小总结`) ---
+  // --- TIER 1A: HOT (Recent evolving events) ---
   const hotCandidates = microEvents
     .filter(c => cardMaxFloor(c) >= hotCutoff)
     .sort((a, b) => cardMinFloor(a) - cardMinFloor(b));
@@ -1135,10 +1137,13 @@ export async function recallMemoryMemo2(cards, query, settings, {
       id: c.id,
       card: c,
       title: recordTitle(c),
+      status: c.eventStatus || '',
       time: cardTimeText(c),
       location: String(c.location ?? '').trim(),
       participants: c.participants ?? [],
+      evolutionSteps: Array.isArray(c.evolutionSteps) ? c.evolutionSteps : [],
       body: body.length > 650 ? `${body.slice(0, 650).trimEnd()}…` : body,
+      keyDialogues: Array.isArray(c.focusDialogues) ? c.focusDialogues : [],
       knownBy: extractKnownBy(c),
       infoGap: extractInfoGap(c),
     };
@@ -1304,9 +1309,11 @@ export async function recallMemoryMemo2(cards, query, settings, {
       id: c.id,
       card: c,
       title: c.title,
+      status: c.eventStatus || '',
       time: cardTimeText(c),
       location: String(c.location ?? '').trim(),
       participants: c.participants ?? [],
+      evolutionSteps: Array.isArray(c.evolutionSteps) ? c.evolutionSteps : [],
       body: c.description ?? '',
       keyDialogues: c.focusDialogues ?? [],
       knownBy: extractKnownBy(c),
@@ -1328,9 +1335,11 @@ export async function recallMemoryMemo2(cards, query, settings, {
       id: c.id,
       card: c,
       title: recordTitle(c),
+      status: c.eventStatus || '',
       time: cardTimeText(c),
       location: String(c.location ?? '').trim(),
       participants: c.participants ?? [],
+      evolutionSteps: Array.isArray(c.evolutionSteps) ? c.evolutionSteps : [],
       body: rawBody.length > 620 ? `${rawBody.slice(0, 620).trimEnd()}…` : rawBody,
       knownBy: extractKnownBy(c),
       infoGap: extractInfoGap(c),
@@ -1394,12 +1403,12 @@ export async function recallMemoryMemo2(cards, query, settings, {
   ];
 
   const decisions = [
-    ...chosenFocus.map(x => ({ id: x.id, title: x.title, category: 'focusArchive', reason: x.card.pinned ? '重点精记(置顶)' : '重点精记命中', status: 'selected' })),
-    ...chosenHot.map(x => ({ id: x.id, title: x.title, category: 'events', reason: '近期细节(热层)', status: 'selected' })),
-    ...chosenWarm.map(x => ({ id: x.id, title: x.time || '阶段概况', category: 'summaryView', reason: '近期概况(温层)', status: 'selected' })),
+    ...chosenFocus.map(x => ({ id: x.id, title: x.title, category: 'focusArchive', reason: x.card.pinned ? '重点事件(置顶)' : '重点事件命中', status: 'selected' })),
+    ...chosenHot.map(x => ({ id: x.id, title: x.title, category: 'events', reason: '近期事件', status: 'selected' })),
+    ...chosenWarm.map(x => ({ id: x.id, title: x.time || '阶段脉络', category: 'summaryView', reason: '阶段脉络', status: 'selected' })),
     ...chosenRels.map(x => ({ id: x.latestCard?.id ?? x.pair.join('-'), title: `${x.pair.join(' ↔ ')} 关系演变`, category: 'relationshipChanges', reason: '在场人物关系演变', status: 'selected' })),
     ...chosenThreads.map(x => ({ id: x.id, title: x.title, category: 'commitmentChanges', reason: '进行中长期伏笔', status: 'selected' })),
-    ...chosenCold.map(x => ({ id: x.id, title: x.title, category: x.card.category, reason: x.reasons.length ? x.reasons.join('、') : '远期多信号加权召回', scores: { final: Number(x.score.toFixed(2)) }, status: 'selected' })),
+    ...chosenCold.map(x => ({ id: x.id, title: x.title, category: x.card.category, reason: x.reasons.length ? x.reasons.join('、') : '远期关联事件', scores: { final: Number(x.score.toFixed(2)) }, status: 'selected' })),
     ...casualDeferredDecisions,
   ];
 

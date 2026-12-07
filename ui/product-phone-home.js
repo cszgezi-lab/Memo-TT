@@ -80,6 +80,12 @@ function automaticMemoryText(settings, monitor) {
   return '自动总结已开启';
 }
 function channelHTML(kind, title) {
+  const focusBtn = kind === 'memory'
+    ? '<button type="button" data-home-open-focus aria-expanded="false">重点</button>'
+    : '';
+  const focusSlot = kind === 'memory'
+    ? '<div class="memo-home-focus-slot" data-home-focus-slot hidden></div>'
+    : '';
   return '<article class="memo-home-channel" data-home-workflow="' + kind + '" data-hybrid-workflow="' + kind + '">' +
     '<div class="memo-home-channel-heading"><h3>'+title+'</h3><button type="button" class="memo-home-sync" data-home-sync="'+kind+'">同步</button><button type="button" data-home-enable="'+kind+'" aria-pressed="false" class="memo-home-enable">启动</button></div><button type="button" class="memo-home-state" data-home-state="'+kind+'" title="查看批次详情">尚未读取</button>' +
     '<div class="memo-home-channel-numbers"><strong data-home-range="' + kind + '">尚无当前批次</strong><span class="memo-home-percent" data-home-percent="' + kind + '">—</span></div>' +
@@ -87,17 +93,16 @@ function channelHTML(kind, title) {
     '<div class="memo-home-channel-phase"><span data-home-progress-label="' + kind + '">本次生成进度</span><span data-home-phase="' + kind + '">尚未开始</span></div>' +
     '<p class="memo-home-coverage" data-home-coverage="' + kind + '">尚无正式结果</p>' +
     '<p class="memo-home-channel-note" data-home-note="' + kind + '"></p>' +
-    '<div class="memo-home-channel-actions"><button type="button" data-home-batches="' + kind + '">批次管理</button><button type="button" data-home-automatic="' + kind + '">自动更新</button><button type="button" data-home-manual="' + kind + '">手动更新</button><button type="button" data-home-stop="' + kind + '" title="强制停止当前任务，保留已保存结果">强制停止</button></div><small class="memo-home-auto-note" data-home-auto="' + kind + '"></small>' +
+    '<div class="memo-home-channel-actions"><button type="button" data-home-batches="' + kind + '">批次管理</button><button type="button" data-home-automatic="' + kind + '">自动更新</button><button type="button" data-home-manual="' + kind + '">手动更新</button>' + focusBtn + '<button type="button" data-home-stop="' + kind + '" title="强制停止当前任务，保留已保存结果">强制停止</button></div><small class="memo-home-auto-note" data-home-auto="' + kind + '"></small>' +
+    focusSlot +
     '</article>';
 }
 
 export function phoneHomeHTML() {
   return '<section data-view="home" class="memo-phone-home memo-home-workbench" aria-label="'+UI_PRODUCT_LABEL+'总览">'+
-    '<div class="memo-home-topbar"><p class="memo-home-chat-state" data-home-chat-state>打开聊天后查看当前工作台。</p><span class="memo-tag" data-home-memo2-badge>Memo 2.0 YAML</span></div>'+
-    '<div class="memo-home-stats" data-home-stats><div><span>剧情事件</span><strong data-home-stat-events>0</strong></div><div><span>重点精记</span><strong data-home-stat-focus>0</strong></div><div><span>进行中伏笔</span><strong data-home-stat-threads>0</strong></div><div><span>关系演变</span><strong data-home-stat-rels>0</strong></div></div>'+
+    '<p class="memo-home-chat-state" data-home-chat-state>打开聊天后查看当前工作台。</p>'+
     '<div class="memo-home-workspace"><section class="memo-home-channels" aria-label="当前任务">'+
     channelHTML('memory','记忆整理')+
-    '<article class="memo-home-channel memo-home-focus-card" data-home-focus-card><div class="memo-home-channel-heading"><h3>重点精记</h3><span class="memo-tag" data-home-focus-model>沿用总结</span></div><p class="memo-home-channel-note">聊天顶栏左侧点亮 ★ 标记重点楼层，一键联动常规总结与内部记忆召回生成无损精记，并同步构建大事记速查表。</p><div class="memo-home-channel-actions"><button type="button" class="memo-primary" data-home-open-focus>打开重点精记</button><button type="button" data-home-open-directory>大事记速查</button><button type="button" data-home-open-timeline>故事时间线</button><button type="button" data-home-open-threads>长期伏笔</button></div></article>'+
     channelHTML('persona','动态人设（默认关闭）')+'</section></div>'+
     '</section>';
 }
@@ -145,13 +150,6 @@ export function paintPhoneHome(panel, s = {}) {
   const personaState = personaBusy ? '运行中' : personaFailures ? personaFailures + ' 批未完成' : candidate ? candidate.saved.length ? '候选尚未应用' : candidate.plan.status === 'paused' ? '计划已暂停' : '计划未完成' : persona.paused ? '已暂停' : '当前空闲';
 
   write('[data-home-chat-state]', s.chatReady ? '当前聊天 · 已连接' : '打开聊天后查看当前工作台。');
-  write('[data-home-memo2-badge]', settings.memo2Enabled !== false ? 'Memo 2.0 YAML' : '兼容 1.x 模式');
-  const cards = itemsOf(s.cards);
-  write('[data-home-stat-events]', String(cards.filter(c => c.category === 'events' && !c.isFocusArchive).length));
-  write('[data-home-stat-focus]', String(itemsOf(s.focusArchives).length));
-  write('[data-home-stat-threads]', String(cards.filter(c => c.category === 'commitmentChanges' && !['completed','canceled','declined'].includes(c.state)).length));
-  write('[data-home-stat-rels]', String(cards.filter(c => c.category === 'relationshipChanges').length));
-  write('[data-home-focus-model]', settings.focusSummaryFollowSummary !== false ? `沿用：${settings.providerModel || '未设置'}` : (settings.focusSummaryModel || '待配置独立模型'));
   const workflows = [
     {
       kind: 'memory', state: memoryState, busy: memoryBusy, failures: memoryFailures, progress: memoryProgress,

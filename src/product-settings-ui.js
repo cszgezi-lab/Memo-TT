@@ -5,23 +5,23 @@ export const button = (action, label, primary = false) => `<button type="button"
 export const field = (label, input) => `<label class="memo-field"><span>${label}</span>${input}</label>`;
 const names = { base:'自动补接口路径', exact:'完整地址（不补路径）', none:'无需 Key', bearer:'标准 Key（默认）', 'api-key':'x-api-key（服务商要求时）', inherit:'沿用记录偏好', ask_manual:'手动总结时填写', ask_every:'每次总结前填写', disabled:'关闭', broadcast:'各类别均衡召回', leader_only:'仅指定通道', original:'原创', fanfiction:'同人', system:'系统', user:'用户', start:'请求开头', before_last:'最后一条消息前' };
 const copy = {
-  memo2Enabled:['启用 Memo 2.0 固定字段 YAML 模式','单次总结输出大总结、小总结、关系演变、长期伏笔、新别称与 DIY，大幅提速并降低截断；兼容旧版记忆存档。'],
-  memo2YamlOutput:['召回以结构化 YAML 注入','按热/温/冷三层与默认私密知情规则输出干净 YAML，不携带楼层号。'],
-  autoStripRpgBlocks:['自动清洗 RPG 非正文标签','总结与召回时自动剥离状态栏、思考链、变量补丁与冗余外语复读块，完整保留正文与平行线剧情。'],
-  hotWindowFloors:['近期细节窗口（楼数）','默认 50 楼（约 25 轮），直接注入完整小总结，保持近期连续细节。'],
-  warmWindowFloors:['阶段概况窗口（楼数）','默认 200 楼（约 100 轮），近 25–100 轮注入完整大总结，复刻百轮零失忆体验。'],
-  recentBudgetUnits:['近期热+温剧情预算','按次计费下建议保持宽裕（默认 6000 单位），覆盖近约 100 轮剧情。'],
-  activeStateBudgetUnits:['人物关系演变与长期伏笔预算','默认 3000 单位，用于注入在场人物关系演进链（带知情）、活跃伏笔与 DIY 常驻字段。'],
-  coldRecallBudgetUnits:['远期加权冷召回预算','默认 3500 单位，用于 100 轮以前的多信号概念联想与历史伏笔召回。'],
-  focusBudgetUnits:['重点精记优先预算','默认 2500 单位，置顶与命中的重点精记享有最高优先级。'],
-  coldRecallLimit:['远期冷召回条数上限','默认 8 条，防止数百楼高频人物触发过多旧记录。'],
-  starButtonEnabled:['聊天楼层顶栏左侧显示 ★ 重点标记','直接在消息顶栏 ... 按钮左侧挂载 ★，一点即标，日常总结自动加权，重点精记精准提取。'],
-  starRenderTailCount:['楼层 ★ 挂载尾窗楼数','默认仅在最近 12 层可见消息挂载 ★，契合虚拟滚动与后台隐藏 20 楼策略，手机端零卡顿。'],
-  directoryInjectionEnabled:['注入远期大事速查目录（严格无楼号）','零额外 API 为 100 轮以前冷历史生成单行大事目录（防漏人漏伏笔），超长存档自动折叠不膨胀。'],
-  directoryBudgetUnits:['远期大事速查预算','默认 1200 独立单位（封顶约 45 行），与当轮已展开详情自动去重。'],
-  focusSummaryFollowSummary:['沿用日常总结连接（默认）','关闭后可为“重点精记”单独绑定更强的独立 API 地址、模型与 Key，不改动日常总结模型。'],
-  focusSummaryOutputTokens:['重点精记回复上限（Token，0为不限）','默认 8192，用于高保真长篇精记。'],
-  focusSummaryDeadlineMs:['重点精记超时（毫秒）','默认 300000（5 分钟），仅影响重点精记调用。'],
+  memo2Enabled:['事件式记忆整理','按事件归档与覆盖式演进，自动维护知情人、关系演变与长期伏笔。'],
+  memo2YamlOutput:['结构化记忆注入','按近期事件、关系演变、长期伏笔与远期关联分块注入。'],
+  autoStripRpgBlocks:['自动过滤非正文标签','在标签管理规则之后补充过滤常见状态栏与思考链块。'],
+  hotWindowFloors:['近期细节窗口（楼数）','默认 50 楼，优先保留近期事件完整细节。'],
+  warmWindowFloors:['近期概况窗口（楼数）','默认 200 楼，保留近期主线与事件演进。'],
+  recentBudgetUnits:['近期事件预算','默认 6000 单位。'],
+  activeStateBudgetUnits:['关系与长期伏笔预算','默认 3000 单位。'],
+  coldRecallBudgetUnits:['远期关联召回预算','默认 3500 单位。'],
+  focusBudgetUnits:['重点事件优先预算','默认 2500 单位。'],
+  coldRecallLimit:['远期召回条数上限','默认 8 条。'],
+  starButtonEnabled:['楼层重点标记','在聊天消息顶栏显示重点标记按钮。'],
+  starRenderTailCount:['楼层标记挂载尾窗楼数','仅在最近可见消息挂载标记按钮。'],
+  directoryInjectionEnabled:['远期速查目录','为较早历史生成单行事件速查目录。'],
+  directoryBudgetUnits:['远期速查预算','默认 1200 单位。'],
+  focusSummaryFollowSummary:['沿用日常总结连接（默认）','关闭后可为“重点”单独配置模型。'],
+  focusSummaryOutputTokens:['重点回复上限（Token，0为不限）','默认 8192。'],
+  focusSummaryDeadlineMs:['重点超时（毫秒）','默认 300000（5 分钟）。'],
  summaryCurrentOnly:['仅总结本批正文（不发送旧资料）','开启后只发送选定楼层提取的正文，不附旧记忆、衔接楼层或外部状态；跨批接续可能重复。仅对新建或重新生成的批次生效。'],
   knowledgeFollowAssistant:['沿用配置助手连接（默认）','已有助手 / 总结 API 就能分析资料，无需重复填写。关闭后使用本卡的独立地址、模型与 Key；不改其他任务。'],
   knowledgeOutputTokens:['字典分析回复上限（Token）','推荐 4096；每次最多分析约 6000 字原文，原文始终完整保存，AI 不负责压缩或改写资料。'],
@@ -120,7 +120,7 @@ export const SETTING_GROUPS = Object.freeze({
   memo2: ['memo2Enabled','memo2YamlOutput','autoStripRpgBlocks','starButtonEnabled','starRenderTailCount','directoryInjectionEnabled','directoryBudgetUnits','hotWindowFloors','warmWindowFloors','recentBudgetUnits','activeStateBudgetUnits','coldRecallBudgetUnits','focusBudgetUnits','coldRecallLimit'],
   recording: ['summaryCurrentOnly','messageCount','summaryReviewEnabled','summaryStaged','recordingRules','focusMode','autoMergeEnabled','autoQualityEnabled','qualityBatchRecords','inputBudgetUnits','outputBudgetUnits','excludedTags','summaryBatchSize'],
   automatic: ['autoSummaryEnabled','autoSummaryEvery','autoKeepRecent'],
-  injection: ['injectionEnabled','retrievalLimit','retrievalBudgetUnits','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','injectionPosition','injectionRole','injectionLogEnabled','skillEvidenceEnabled'],
+  injection: ['injectionEnabled','retrievalLimit','retrievalBudgetUnits','starButtonEnabled','directoryInjectionEnabled','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','injectionPosition','injectionRole','injectionLogEnabled','skillEvidenceEnabled'],
   vectors: ['vectorEnabled','vectorAutoUpdate'],
   retrieval: ['rerankEnabled','tagRecallEnabled','tagCandidateLimit','retrievalCandidateLimit','rerankMaxCandidates','bm25K1','bm25B','vectorWeight','fusionLocalWeight','fusionRankConstant','distributedEnabled','distributedStrategy','distributedChannel','retrievalTimeoutMs','vectorTimeoutMs','rerankTimeoutMs'],
   world: ['knowledgeEnabled'],
@@ -132,7 +132,7 @@ export function settingsSection(kind) {
   if (kind === 'memo2') return card('Memo 2.0 架构与三层宽裕预算',fields(['memo2Enabled','memo2YamlOutput','autoStripRpgBlocks','starButtonEnabled','directoryInjectionEnabled'])+'<div class="memo-grid">'+fields(['starRenderTailCount','directoryBudgetUnits','hotWindowFloors','warmWindowFloors','recentBudgetUnits','activeStateBudgetUnits','coldRecallBudgetUnits','focusBudgetUnits','coldRecallLimit'])+'</div><p class="memo-help">默认总预算约 13,500–16,000 单位（按次计费宽裕配置，不压缩丢细节）。旧版 1.x 记忆档案无需重跑即可自动分层召回并生成大事记速查表。</p>');
   if (kind === 'recording') return card('共同记录偏好',fields(['summaryCurrentOnly','recordingRules','focusMode'])+'<p class="memo-help">正常游戏只需配置 API 与自动楼层规则。下方校对不是必需，开启会增加请求与等待；已有选择不会因升级改变。</p>'+advanced('可选校对（额外调用）',['summaryReviewEnabled','summaryStaged','autoMergeEnabled','autoQualityEnabled','qualityBatchRecords'])+button('per-call-mode','使用单次主总结（关闭额外校对）')+'<p class="memo-help">双次复核：每批两次；分工总结：每批两次；自动校对与合并还会按候选追加请求。双次模式超过预算会提示调整，不暗中拆批。</p>'+advanced('总结高级设置',['messageCount','inputBudgetUnits','outputBudgetUnits','excludedTags','summaryBatchSize']));
   if (kind === 'automatic') return card('自动总结',setting('autoSummaryEnabled').replace('<input','<input disabled')+fields(['autoSummaryEvery','autoKeepRecent'])+field('当前聊天从哪楼起算','<input data-auto-start type="number" min="0" value="1">')+'<p class="memo-help">新聊天默认从第 1 楼；需要包含开场白可填 0。老聊天会接着已连续总结的楼层处理。改起点只改变后续处理范围，不伪造此前的总结。</p><div class="memo-packet" data-auto-progress role="status"></div><div class="memo-actions"><button type="button" data-action="auto-save">保存自动设置</button></div><div class="memo-actions"><button type="button" data-action="auto-start">启用自动</button><button type="button" data-action="auto-pause">暂停自动</button><button type="button" data-action="auto-process">处理下一批</button></div>');
-  if (kind === 'injection') return card('注入内容',fields(['injectionEnabled','retrievalLimit','retrievalBudgetUnits','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','skillEvidenceEnabled'])+'<div hidden data-injection-internals>'+fields(['injectionPosition','injectionRole','injectionLogEnabled'])+'</div>');
+  if (kind === 'injection') return card('注入内容',fields(['injectionEnabled','retrievalLimit','retrievalBudgetUnits','starButtonEnabled','directoryInjectionEnabled','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','skillEvidenceEnabled'])+'<div hidden data-injection-internals>'+fields(['injectionPosition','injectionRole','injectionLogEnabled'])+'</div>');
   if (kind === 'vectors') return card('向量索引',fields(keys));
   if (kind === 'retrieval') return card('召回策略', fields(['rerankEnabled','retrievalCandidateLimit','rerankMaxCandidates']) + advanced('标签辅助召回',['tagRecallEnabled','tagCandidateLimit']) + advanced('关键词与融合',['bm25K1','bm25B','vectorWeight','fusionLocalWeight','fusionRankConstant']) + advanced('分类检索',['distributedEnabled','distributedStrategy','distributedChannel']) + advanced('超时保护',['retrievalTimeoutMs','vectorTimeoutMs','rerankTimeoutMs']));
   if(kind==='dictionary')return card('字典设置',fields(keys));
@@ -143,8 +143,8 @@ export function settingsSection(kind) {
 export const API_INFO = Object.freeze({
   personaReview:{prefix:'personaReview',title:'人设辅助精修（可选）',help:'每批最多选择一个重要且需要整理的人物，独立配置快速模型；默认不启用，不改变动态人设主模型。',resource:'/chat/completions'},
   knowledge: {prefix:'knowledge',title:'知识库分析模型',help:'导入世界书或资料后提取人物、别称与检索标签。原文由本机解析并完整保存；向量索引使用单独的向量 API。',resource:'/chat/completions'},
-  summary: { prefix:'provider', title:'日常总结模型', help:'单次调用整理本批大总结、小总结、关系演变、长期伏笔与 DIY，可选快速高性价比模型。', resource:'/chat/completions' },
-  focusSummary: { prefix:'focusSummary', title:'重点精记模型（独立强模型）', help:'用于指定楼层或重大转折的“重点精记”无损归档。可独立绑定最强推理/写作模型，也可沿用日常总结连接。', resource:'/chat/completions' },
+  summary: { prefix:'provider', title:'日常总结模型', help:'按事件归档与演进更新，同步维护关系演变与长期伏笔。', resource:'/chat/completions' },
+  focusSummary: { prefix:'focusSummary', title:'重点模型', help:'用于指定区间的重点事件整理，可沿用日常总结连接或单独配置模型。', resource:'/chat/completions' },
   dynamicPersona: {prefix:'dynamicPersona',title:'动态人设模型',help:'有自己的开关和楼层周期。独立地址、模型和 Key 都留空时沿用总结连接；也可单独配置。',resource:'/chat/completions'},
   supplement: { prefix:'supplement', title:'辅助整理模型', help:'分工总结的第二阶段：人物属性、知情、关系与演绎；同时负责合并核对、缺项校对和引用纠错。可选择服务商提供的 Flash 等快速模型。', resource:'/chat/completions' },
   assistant: { prefix:'assistant', title:'配置助手', help:'理解你的要求和配置文件，生成可确认、可应用的设置方案。', resource:'/chat/completions' },
@@ -153,7 +153,7 @@ export const API_INFO = Object.freeze({
 });
 export function apiSettingsHTML() {
   const order=['summary','focusSummary','dynamicPersona','assistant','knowledge','embedding','rerank','personaReview','supplement'];
-  const renderCard=([kind, {prefix, title, help, resource}]) => `<details class="memo-api-card memo-api-row memo-option-group" data-api-card="${kind}"><summary class="memo-api-channel"><span><strong>${title}</strong><small data-api-summary="${kind}">${esc(apiConnectionSummary(kind))}</small></span><span class="memo-api-edit-hint">编辑</span></summary><div class="memo-api-editor"><p class="memo-help">${help}</p>${kind==='summary'?`<div data-summary-api-presets><label class="memo-field"><span>连接预设</span><select data-api-preset-select><option value="">选择已保存的连接预设</option></select></label><label class="memo-field"><span>预设名称</span><input data-api-preset-name maxlength="60" placeholder="例如 Gemini 或 DeepSeek" autocomplete="off"></label><div class="memo-actions"><button type="button" data-api-preset-save>保存预设</button><button type="button" data-api-preset-load disabled>读取到日常总结</button><button type="button" data-api-preset-load-focus disabled>读取到重点精记</button></div><p class="memo-help" data-api-preset-status role="status">保存地址、模型、Key 和总结请求参数；仅存本机，不加入导出。同名保存会更新预设。</p></div>`:''}
+  const renderCard=([kind, {prefix, title, help, resource}]) => `<details class="memo-api-card memo-api-row memo-option-group" data-api-card="${kind}"><summary class="memo-api-channel"><span><strong>${title}</strong><small data-api-summary="${kind}">${esc(apiConnectionSummary(kind))}</small></span><span class="memo-api-edit-hint">编辑</span></summary><div class="memo-api-editor"><p class="memo-help">${help}</p>${kind==='summary'?`<div data-summary-api-presets><label class="memo-field"><span>连接预设</span><select data-api-preset-select><option value="">选择已保存的连接预设</option></select></label><label class="memo-field"><span>预设名称</span><input data-api-preset-name maxlength="60" placeholder="例如 Gemini 或 DeepSeek" autocomplete="off"></label><div class="memo-actions"><button type="button" data-api-preset-save>保存预设</button><button type="button" data-api-preset-load disabled>读取到日常总结</button><button type="button" data-api-preset-load-focus disabled>读取到重点</button></div><p class="memo-help" data-api-preset-status role="status">保存地址、模型、Key 和总结请求参数；仅存本机，不加入导出。同名保存会更新预设。</p></div>`:''}
     ${['focusSummary','assistant','supplement','knowledge'].includes(kind) ? setting(kind==='knowledge'?'knowledgeFollowAssistant':`${kind}FollowSummary`) + `<p class="memo-inherited memo-help" data-inherited="${kind}"></p>` : ''}
     <div data-api-fields="${kind}">
     <div data-api-connection="${kind}">
@@ -167,7 +167,7 @@ export function apiSettingsHTML() {
     ${setting(`${prefix}Model`, '模型名称', '', kind==='supplement'?'留空沿用总结模型；也可选择快速模型':'选择列表中的模型，或手动填写')}
     <p class="memo-help" role="status" data-model-status="${kind}"></p></div>
     <details hidden class="memo-advanced memo-option-group" data-api-internals><summary hidden>连接参数</summary>${registry[`${prefix}EndpointMode`].values.includes('gemini')?'':setting(`${prefix}EndpointMode`, '地址如何使用', `默认只补 ${resource}，绝不补 /v1。填完整接口地址时可选“不补路径”。`)}${setting(`${prefix}AuthMode`, 'Key 发送方式', '一般保持“标准 Key”；不需要 Key 可留空或选“无需 Key”。只有服务商明确要求时才改用 x-api-key。')}${field('模型列表地址（可选）', `<input data-models-url="${kind}" placeholder="留空时按 API 地址推导 /models" autocomplete="off">`)}${['embedding','rerank'].includes(kind) ? button(`recommend-${kind}`, '补齐推荐值') : ''}${button(`forget-key-${kind}`,'清除已保存 Key')}</details>
-    </div>${kind==='knowledge'?advanced('分析参数',['knowledgeOutputTokens']):''}${kind==='focusSummary'?advanced('重点精记参数',['focusSummaryOutputTokens','focusSummaryDeadlineMs']):''}<div class="memo-actions">${button(`save-api-${kind}`, '保存', true)}${button(`test-${kind}`, '测试连接')}</div></div></details>`;
+    </div>${kind==='knowledge'?advanced('分析参数',['knowledgeOutputTokens']):''}${kind==='focusSummary'?advanced('重点参数',['focusSummaryOutputTokens','focusSummaryDeadlineMs']):''}<div class="memo-actions">${button(`save-api-${kind}`, '保存', true)}${button(`test-${kind}`, '测试连接')}</div></div></details>`;
   const entries=Object.entries(API_INFO).sort(([a],[b])=>order.indexOf(a)-order.indexOf(b));
   const group=(attribute,title,kinds)=>`<details class="memo-connection-group memo-option-group" ${attribute}><summary>${title}</summary>${entries.filter(([kind])=>kinds.includes(kind)).map(renderCard).join('')}</details>`;
   const main=entries.filter(([kind])=>['summary','focusSummary','dynamicPersona'].includes(kind)).map(renderCard).join('');

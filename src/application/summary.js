@@ -11,7 +11,10 @@ import { runStorageOperation } from '../reliable-storage.js';
 import { buildFocusSummaryRequest, parseFocusSummaryResponse } from '../product-focus-archive.js';
 import { sourceFloors, narrativeText, recordTitle } from '../product-narrative.js';
 import { resolveStarredFloors } from '../product-starred-floors.js';
-import { stripNonStoryRpgBlocks } from '../memo2-summary.js';
+import { extractCleanNarrativeText, buildExistingEventIndex } from '../memo2-summary.js';
+import { renderSummaryStateSnapshot } from '../memo2-yaml.js';
+import { activeSummaryPreset } from '../summary-presets.js';
+import { applySummaryArmor, normalizeSummaryArmor, summaryToolContent } from '../summary-armor.js';
 import { mvuContext } from '../product-custom-modules.js';
 
 const QUIET_SUMMARY_PHASES = new Set(['preparation', 'plan', 'range', 'response_saved', 'floors', 'commit']);
@@ -893,7 +896,7 @@ async function manageBatchesTask(ids,action,options,check){
 async function deleteBatch(id,options={}){return manageBatches([id],'delete',options);}
 
 async function restoreBatch(id){return manageBatches([id],'restore');}
-async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = false } = {}) {
+async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = false, replaceId = null } = {}) {
     await prepareSummaryChat({ preview: false });
     const check = appScope.continuationCheck();
     const lastIndex = await appScope.core.historyTail(); check();
@@ -916,10 +919,10 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
       .sort((a, b) => a.floorIndex - b.floorIndex);
     const span = end - start + 1;
     if (starredInRange.length > 0 && span > 300) {
-      throw new Error('单次星标重点精记最多跨 300 楼，请缩小区间分段精记');
+      throw new Error('单次重点整理最多跨 300 楼，请缩小区间分段整理');
     }
     if (starredInRange.length === 0 && span > 100) {
-      throw new Error('未标记 ★ 时单次直接重点精记最多选择 100 楼；如需跨更大区间（最高 300 楼），可先为关键楼层点亮 ★');
+      throw new Error('未标记重点楼层时单次最多选择 100 楼；标记关键楼层后最高支持 300 楼');
     }
 
     const c = appScope.client('focusSummary');
@@ -927,18 +930,21 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
     try {
       const settings = appScope.core.settings;
       const stripRpg = settings.autoStripRpgBlocks !== false;
+      const narrativeExtraction = settings.narrativeExtraction ?? '';
       const extraExcludedTags = String(settings.excludedTags ?? '').split(/[,，\s]+/).filter(Boolean);
-      const cleanStory = txt => stripRpg ? stripNonStoryRpgBlocks(String(txt ?? ''), { extraExcludedTags }) : String(txt ?? '').trim();
+      const cleanStory = msgOrTxt => extractCleanNarrativeText(msgOrTxt, {
+        narrativeExtraction,
+        autoStripRpgBlocks: stripRpg,
+        excludedTags: extraExcludedTags,
+      });
 
       appScope.summaryFeedback(
         'running',
-        starredInRange.length
-          ? `正在联动记忆库召回并精记第 ${start}–${end} 楼中的 ${starredInRange.length} 个 ★ 重点楼层（${c.profile.model}）…`
-          : `正在联动记忆库召回并精记第 ${start}–${end} 楼（${c.profile.model}）…`,
+        `正在整理第 ${start}–${end} 楼重点事件（${c.profile.model}）…`,
         'manual',
       );
 
-      // --- PART A: Starred Floors Raw Context (with instant cachedText fallback for hidden >20 floors!) ---
+      // --- PART A: Read range prose (100% filtered by Tag Management) + Starred Floors ---
       const starredFloorItems = [];
       let rawMessages = [];
       if (starredInRange.length > 0) {
@@ -958,22 +964,22 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
             if (msg && String(msg.text ?? '').trim()) {
               const hashMatches = !star.hashPrefix || !msg.hash || String(msg.hash).startsWith(star.hashPrefix);
               if (hashMatches || !star.cachedText) {
-                liveBody = cleanStory(msg.text);
+                liveBody = cleanStory(msg);
                 liveSpeaker = msg.speaker || liveSpeaker || (msg.role === 'user' ? '玩家' : '剧情');
                 liveRole = msg.role || liveRole;
               }
             }
             if (prev && String(prev.text ?? '').trim()) {
-              const pClean = cleanStory(prev.text);
+              const pClean = cleanStory(prev);
               if (pClean) {
                 const pWho = prev.speaker || (prev.role === 'user' ? '玩家' : '前文');
                 liveBefore = `【第${star.floorIndex - 1}楼｜${pWho}】：${pClean.length > 340 ? `…${pClean.slice(-340)}` : pClean}`;
               }
             }
           } catch {
-            // Floor may be hidden (>20 floors) or unmounted on mobile — cachedText takes over seamlessly!
+            // Hidden >20 floors fallback to cached snapshot seamlessly
           }
-          const finalText = liveBody || star.cachedText || '';
+          const finalText = liveBody || (star.cachedText ? cleanStory(star.cachedText) : '');
           if (!finalText) continue;
           starredFloorItems.push({
             floorIndex: star.floorIndex,
@@ -985,13 +991,24 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
             note: star.note || '',
           });
         }
-        if (!starredFloorItems.length) {
-          throw new Error('未能读取到所选 ★ 重点楼层的正文内容，请确认对应楼层未为空');
+        // When span <= 40, also include the cleaned range messages so user's 侧重点 has full context
+        if (span <= 40) {
+          try {
+            const range = await appScope.core.readIndependentRange({ startIndex: start, endIndex: end });
+            op.check();
+            rawMessages = (range.messages ?? []).map(m => ({ ...m, text: cleanStory(m), alreadyCleaned: true })).filter(m => m.text);
+          } catch { /* starredFloorItems alone still succeeds */ }
+        }
+        if (!starredFloorItems.length && !rawMessages.length) {
+          throw new Error('所选区间经标签过滤后没有可读取的正文内容');
         }
       } else {
         const range = await appScope.core.readIndependentRange({ startIndex: start, endIndex: end });
         op.check();
-        rawMessages = range.messages ?? [];
+        rawMessages = (range.messages ?? []).map(m => ({ ...m, text: cleanStory(m), alreadyCleaned: true })).filter(m => m.text);
+        if (!rawMessages.length) {
+          throw new Error('所选区间经标签过滤后没有可读取的正文内容');
+        }
       }
 
       // --- PART B: Existing Routine Batch Summaries in [start, end] (or preceding batch continuity anchor) ---
@@ -1088,23 +1105,41 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
         }
       }
 
-      const payload = buildFocusSummaryRequest({
+      const existingEventIndex = buildExistingEventIndex(
+        { events: allCards.filter(card => card.category === 'events' && card.id !== replaceId) },
+        [...rawMessages, ...starredFloorItems],
+        appScope.state.dictionary ?? null,
+        { limit: 16 },
+      );
+      const existingEventsYaml = existingEventIndex.items.length
+        ? renderSummaryStateSnapshot({ existingEvents: existingEventIndex.items })
+        : '';
+
+      const focusArmor = normalizeSummaryArmor(activeSummaryPreset(settings.summaryPresets ?? '')?.armor);
+      const rawPayload = buildFocusSummaryRequest({
         messages: rawMessages,
         starredFloorItems,
         rangeRoutineSummaries,
         recalledMemoryYaml,
+        existingEventsYaml,
         topic: String(topic ?? '').trim(),
         startIndex: start,
         endIndex: end,
         model: c.profile.model,
         maxTokens: settings.focusSummaryOutputTokens ?? 8192,
+        narrativeExtraction,
         stripRpg,
         extraExcludedTags,
       });
+      const payload = applySummaryArmor(rawPayload, focusArmor, { task: 'summary', format: 'yaml' });
       const response = await c.chatCompletions(payload, { signal: op.signal, timeoutMs: c.profile.timeoutMs, allowUnmarkedJson: true });
       op.check();
       let rawText = '';
-      if (typeof response === 'string') rawText = response;
+      const directTool = (response && typeof response === 'object' && response.choices)
+        ? summaryToolContent(response, { enabled: focusArmor.antiTruncation })
+        : null;
+      if (typeof directTool === 'string') rawText = directTool;
+      else if (typeof response === 'string') rawText = response;
       else if (typeof response?.body === 'string') rawText = response.body;
       else if (response?.choices?.[0]?.message?.content) rawText = String(response.choices[0].message.content);
       else if (Array.isArray(response?.candidates?.[0]?.content?.parts)) rawText = response.candidates[0].content.parts.map(p => p?.text ?? '').join('');
@@ -1113,7 +1148,9 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
       if (trimmed.startsWith('{')) {
         try {
           const env = JSON.parse(trimmed);
-          if (typeof env?.choices?.[0]?.message?.content === 'string') rawText = env.choices[0].message.content;
+          const unwrapped = summaryToolContent(env, { enabled: focusArmor.antiTruncation });
+          if (typeof unwrapped === 'string') rawText = unwrapped;
+          else if (typeof env?.choices?.[0]?.message?.content === 'string') rawText = env.choices[0].message.content;
           else if (Array.isArray(env?.candidates?.[0]?.content?.parts)) rawText = env.candidates[0].content.parts.map(p => p?.text ?? '').join('');
         } catch { /* plain json or yaml */ }
       }
@@ -1125,12 +1162,16 @@ async function runFocusSummary({ startIndex, endIndex, topic = '', pinned = fals
         topic: String(topic ?? '').trim(),
         pinned: Boolean(pinned),
         model: c.profile.model,
+        existingEventIndex,
+        replaceId,
       });
-      const saved = await appScope.saveFocusArchive(entry);
+      const saved = replaceId
+        ? await appScope.editFocusArchive(replaceId, entry)
+        : await appScope.saveFocusArchive(entry);
       if (coveredStarFloors.length) {
         await appScope.markStarFloorsFocused(coveredStarFloors, saved.id);
       }
-      appScope.summaryFeedback('success', `重点精记完成：${saved.title}`, 'manual');
+      appScope.summaryFeedback('success', `重点事件已生成：${saved.title}`, 'manual');
       return saved;
     } finally {
       op.finish();

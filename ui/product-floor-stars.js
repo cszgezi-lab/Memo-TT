@@ -121,7 +121,7 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
     const glyph = isStarred ? '★' : '☆';
     const label = isStarred
       ? `已标记第 ${floorIndex} 楼为重点（点击取消）`
-      : `标记第 ${floorIndex} 楼为重点（日常总结自动加权 & 重点精记提取）`;
+      : `标记第 ${floorIndex} 楼为重点`;
     if (btn.dataset.floorIndex !== floorStr) btn.dataset.floorIndex = floorStr;
     if (btn.dataset.starred !== starStr) btn.dataset.starred = starStr;
     if (btn.getAttribute('aria-pressed') !== starStr) btn.setAttribute('aria-pressed', starStr);
