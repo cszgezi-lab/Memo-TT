@@ -33,7 +33,7 @@ import {summaryKnowledgeSources,SUMMARY_KNOWLEDGE_EVIDENCE_RULE} from './summary
 import {NARRATIVE_READING_RULE,narrativeCounters,assertNarrativeReadingContent,isNarrativeRegexConfig} from './narrative-reading.js';
 import { parseMemo2Yaml } from './memo2-yaml.js';
 import { memo2ToDraftBundle } from './memo2-schema.js';
-import { MEMO2_SUMMARY_SYSTEM_PROMPT, stripNonStoryRpgBlocks, buildSummaryStateSnapshot } from './memo2-summary.js';
+import { MEMO2_SUMMARY_SYSTEM_PROMPT, stripNonStoryRpgBlocks, buildSummaryStateSnapshot, formatMemo2BatchSourceMessages } from './memo2-summary.js';
 
 function responseStatus(response) {
   return Number(response?.status ?? response?.statusCode ?? 200);
@@ -457,11 +457,12 @@ function compactRecoveryContext(request, targetUnits, providerPayload) {
 
 /** P1 one-request-per-segment orchestration with atomic bundle commits. */
 export class SummaryEngine {
-  constructor({ model, supplementModel=null, staged=false, verified=false, memo2Enabled=false, autoStripRpgBlocks=true, customModules=[], excludedTags='', isolateIds=false, packRequests=false, repository, maxInputUnits = 12000, maxSourceUnits = null, requestSafetyUnits = null, outputReserveUnits = null, maxRelevantRecords = 64, requireFloorSummaries = false, stageCrossBatchMerges = false, recoveryEnabled=false, summaryArmor=null, preferBuffered=false, preferStreaming=false, now = () => Date.now() } = {}) {
+  constructor({ model, supplementModel=null, staged=false, verified=false, memo2Enabled=false, autoStripRpgBlocks=true, customModules=[], starredFloors=[], excludedTags='', isolateIds=false, packRequests=false, repository, maxInputUnits = 12000, maxSourceUnits = null, requestSafetyUnits = null, outputReserveUnits = null, maxRelevantRecords = 64, requireFloorSummaries = false, stageCrossBatchMerges = false, recoveryEnabled=false, summaryArmor=null, preferBuffered=false, preferStreaming=false, now = () => Date.now() } = {}) {
     this.summaryArmor=normalizeSummaryArmor(summaryArmor);
     this.memo2Enabled = Boolean(memo2Enabled) && !staged && !verified;
     this.autoStripRpgBlocks = autoStripRpgBlocks !== false;
     this.customModules = Array.isArray(customModules) ? customModules : [];
+    this.starredFloors = Array.isArray(starredFloors) ? starredFloors : [];
     this.excludedTags = String(excludedTags ?? '').split(/[,，\s]+/).map(s=>s.trim()).filter(Boolean);
     this.model = modelInvoker(model,{armor:this.summaryArmor,preferBuffered,preferStreaming,memo2Enabled:this.memo2Enabled});
     this.supplementModel = supplementModel ? modelInvoker(supplementModel,{armor:this.summaryArmor,preferBuffered,preferStreaming}) : this.model;
@@ -600,14 +601,11 @@ export class SummaryEngine {
         memo2Payload: (() => {
           const stateSnapshot = currentOnly
             ? '本次为独立本批正文整理，不附带旧状态快照。'
-            : buildSummaryStateSnapshot(context.authoritativeRecords ?? {}, visibleSources, this.customModules);
+            : buildSummaryStateSnapshot(context.authoritativeRecords ?? {}, visibleSources, this.customModules, null, { starredFloors: this.starredFloors });
           const customRuleText = typeof effectiveRules === 'string'
             ? effectiveRules
             : (typeof effectiveRules?.recordingRules === 'string' ? effectiveRules.recordingRules : '');
-          const sourceText = visibleSources.map(m => {
-            const who = m.speaker || (m.role === 'user' ? '玩家' : '剧情');
-            return `【第${m.index}楼｜${who}】\n${m.text ?? ''}`;
-          }).join('\n\n---\n\n');
+          const { sourceText, starGuidance } = formatMemo2BatchSourceMessages(visibleSources, this.starredFloors);
           const system = [
             writingPreset?.memo2Instructions || MEMO2_SUMMARY_SYSTEM_PROMPT,
             focusForChild.focus ? `本批关注侧重点：${focusForChild.focus}` : '',
@@ -616,6 +614,7 @@ export class SummaryEngine {
           const user = [
             '## 既有状态快照（用于判断长期伏笔进度、关系演变衔接与 DIY 更新）',
             stateSnapshot,
+            ...(starGuidance ? ['## 玩家重点标记提示', starGuidance] : []),
             '## 本批待整理剧情正文',
             sourceText,
           ].join('\n\n');
@@ -1057,7 +1056,7 @@ export class SummaryEngine {
               }catch{/* not JSON envelope */}
             }
             const parsedMemo2=parseMemo2Yaml(text);
-            return memo2ToDraftBundle(parsedMemo2,{sourceMessages:child.sourceMessages,bridgeMessages:child.bridgeMessages,customModules:this.customModules});
+            return memo2ToDraftBundle(parsedMemo2,{sourceMessages:child.sourceMessages,bridgeMessages:child.bridgeMessages,customModules:this.customModules,starredFloors:this.starredFloors});
           }
           return parseEvidence(answer,{allowRowRecovery:true,allowToolTransport:this.summaryArmor.antiTruncation,onMetadata:metadata=>emit('response',{...baseDetails,...metadata,elapsedMs:this.now()-started}),onNormalize:details=>details.skippedRecords?reportSkipped(details):emit('normalize',{...baseDetails,...details},details.duplicateEmptyModules?'warning':'success')});
         };

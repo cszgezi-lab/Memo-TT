@@ -141,10 +141,10 @@ export function extractSceneSignals(sceneContext='',dictionary={},dossierPeople=
   const topicSet=new Map();
   if(text){
     const nonPeople=entries.filter(e=>e.kind!=='人物');
-    // Detect on-stage actors strictly outside quoted speech so "严十郎说：'别提纱季'"
-    // identifies 严十郎 as present and keeps 纱季 out of presentPeople.
-    // Exclude reporting/memory/past/absent narrative contexts ("想起当年石学晋",
-    // "提到纱季的下落") while accepting any live action/dialogue subject ("严十郎握住木剑").
+    // Detect on-stage actors strictly outside quoted speech so "角色甲说：'别提角色乙'"
+    // identifies 角色甲 as present and keeps 角色乙 out of presentPeople.
+    // Exclude reporting/memory/past/absent narrative contexts ("想起当年角色丙",
+    // "提到角色乙的下落") while accepting any live action/dialogue subject ("角色甲握住佩剑").
     const outsideQuotes=text.replace(QUOTED_SPEECH_RE,' ');
     const offstageBefore=/(?:提起|提到|想起|回忆|说起|谈及|提及|谈起|谈到|聊起|聊到|问起|打听|担心|惦记|想念|听闻|听说|别提|别像|别学|不像|比不上|比起|不如|关于|当年|昔日|从前|记得|托人|派人|传信给|留给|寄给|模仿|如同|宛如|堪比|正如)$/u;
     const offstageAfter=/^(?:(?:当年|昔日|从前|曾经|曾|已故|不在|没来|还没来|去了|前往|住在|留下的)|的(?:信|书|遗物|旧事|传闻|消息|下落|去向|名字|名号))/u;
@@ -179,7 +179,7 @@ export function extractSceneSignals(sceneContext='',dictionary={},dossierPeople=
     const textLower=text.toLocaleLowerCase();
     const overlapsScene=focusConcreteTopics.some(t=>textLower.includes(t));
     const hasOwnUnrelatedTopic=focusConcreteTopics.length>0&&!overlapsScene;
-    // Strip negative-comparison clauses ("别像纱季在清池...", "别学刘里在北邙山...")
+    // Strip negative-comparison clauses ("别像角色乙在旧城...", "别学角色丙在北山...")
     // so rhetorical warnings in prior AI dialogue do not drag old scenes in.
     const positiveClauses=text.split(/[。！？；\n]+/u).map(s=>s.trim()).filter(Boolean).map(clause=>
       clause.replace(/(?:可?别像|不要像|不像|可?别学|不要学|别提|不用提)[^，。！？；”」』"]{0,32}/gu,' ')
@@ -351,8 +351,8 @@ export function recallActorFilter(records,dictionary,query,{scenePeople=[],scene
     if(!actors.length||actors.some(n=>focus.has(n)))return true;
     if(discussed.size&&actors.some(n=>discussed.has(n)))return true;
     const bodyText=[record.title,record.description,record.recallSummary,...(record.entities??[]).map(e=>typeof e==='string'?e:e?.name)].filter(Boolean).join('\n').toLocaleLowerCase();
-    // Strong topical evidence (explicit non-person entities like 《两仪参同契》,
-    // discussed scene anchors like 石学晋, or rare multi-char terms) in the
+    // Strong topical evidence (explicit non-person entities like 《核心典籍》,
+    // discussed scene anchors, or rare multi-char terms) in the
     // record body must never be vetoed merely because another person was named.
     if(discussed.size&&[...discussed].some(name=>name.length>=2&&bodyText.includes(name)))return true;
     if(explicitNonPerson.size&&[...explicitNonPerson].some(term=>bodyText.includes(term)))return true;

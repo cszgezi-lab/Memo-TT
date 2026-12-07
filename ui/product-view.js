@@ -36,7 +36,8 @@ import {taskMonitorHTML,mountTaskMonitor} from './product-task-monitor.js';
 import {phoneHomeHTML,paintPhoneHome,UI_PRODUCT_LABEL,homeBatchTarget} from './product-phone-home.js';
 import {paintPlannedBatchPreview} from './product-batch-list.js';
 import {focusArchiveHTML,mountFocusArchive} from './product-focus-archive.js';
-import {memo2TimelineHTML,mountMemo2Timeline,longThreadsHTML,mountLongThreads} from './product-memo2-timeline.js';
+import {memo2TimelineHTML,mountMemo2Timeline,eventDirectoryHTML,mountEventDirectory,longThreadsHTML,mountLongThreads} from './product-memo2-timeline.js';
+import {mountFloorStarButtons} from './product-floor-stars.js';
 
 const ID='memo-product-shell';
 const NAV=['home','memory','people','recall','log','modules'];
@@ -93,8 +94,8 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  <div class="memo-page-context" data-page-context hidden><button type="button" data-page-back>返回</button><span data-page-title></span></div>
  ${phoneHomeHTML()}<details class="memo-card memo-home-task-center" data-home-task-center hidden><summary data-home-drawer-title>当前任务</summary><button type="button" data-home-drawer-close aria-label="收起当前任务">收起</button><div data-home-task-monitor></div><div data-home-workflow-body></div><details class="memo-option-group" data-home-memory-manual><summary>手动整理记忆</summary></details><details class="memo-option-group" data-home-persona-manual><summary>手动更新人物</summary></details></details><section data-view="tasks" hidden>${taskMonitorHTML()}</section>
  <section data-view="memory" class="memo-memory-reading" hidden><header class="memo-memory-header" hidden><h3>记忆</h3><div class="memo-memory-header-actions"><button type="button" data-page="dictionary">字典</button><details class="memo-inline-menu memo-memory-more" data-memory-more><summary>更多</summary><div class="memo-actions"><button type="button" data-page="recall">召回与注入</button><button type="button" data-page="merge">事件合并</button>${button('refresh','刷新')}</div><details class="memo-add-memory" data-add-memory-inline><summary>新增记忆</summary><div data-add-memory-body></div></details></details></div></header>
- <div class="memo-subtabs" data-memory-subtabs role="tablist" aria-label="剧情记忆视图"><button type="button" data-memory-subtab="timeline" class="active" aria-selected="true">故事时间线</button><button type="button" data-memory-subtab="focus" aria-selected="false">重点精记</button><button type="button" data-memory-subtab="records" aria-selected="false">全部记录</button></div>
- <div data-memory-subpanel="timeline">${memo2TimelineHTML()}</div>
+ <div class="memo-subtabs" data-memory-subtabs role="tablist" aria-label="剧情记忆视图"><button type="button" data-memory-subtab="timeline" class="active" aria-selected="true">故事时间线</button><button type="button" data-memory-subtab="directory" aria-selected="false">大事记速查</button><button type="button" data-memory-subtab="focus" aria-selected="false">重点精记</button><button type="button" data-memory-subtab="records" aria-selected="false">全部记录</button></div>
+ <div data-memory-subpanel="timeline">${memo2TimelineHTML()}</div><div data-memory-subpanel="directory" hidden>${eventDirectoryHTML()}</div>
  <div data-memory-subpanel="focus" hidden>${focusArchiveHTML()}</div>
  <div data-memory-subpanel="records" hidden>
  <div class="memo-memory-overview" data-memory-progress hidden><b data-memory-through>尚未保存记忆</b><span data-memory-gap></span><small data-memory-next-batch></small></div>
@@ -276,7 +277,7 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
    if(wrap){wrap.dataset.peopleSubpanel='profiles';wrap.before(subtabs);wrap.after(threadsSlot);}
  }
  function setMemorySubtab(tab){
-   memorySubtab=['timeline','focus','records'].includes(tab)?tab:'timeline';
+   memorySubtab=['timeline','directory','focus','records'].includes(tab)?tab:'timeline';
    for(const b of $$('[data-memory-subtab]')){const on=b.dataset.memorySubtab===memorySubtab;b.classList.toggle('active',on);b.setAttribute('aria-selected',String(on));}
    for(const p of $$('[data-memory-subpanel]'))p.hidden=p.dataset.memorySubpanel!==memorySubtab;
    if(currentPage==='memory')painting.request();
@@ -289,10 +290,10 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  }
  for(const b of $$('[data-memory-subtab]'))b.addEventListener('click',()=>setMemorySubtab(b.dataset.memorySubtab));
  for(const b of $$('[data-people-subtab]'))b.addEventListener('click',()=>setPeopleSubtab(b.dataset.peopleSubtab));
- $('[data-home-open-focus]')?.addEventListener('click',()=>{setPage('memory');setMemorySubtab('focus');});
+ $('[data-home-open-focus]')?.addEventListener('click',()=>{setPage('memory');setMemorySubtab('focus');});$('[data-home-open-directory]')?.addEventListener('click',()=>{setPage('memory');setMemorySubtab('directory');});
  $('[data-home-open-timeline]')?.addEventListener('click',()=>{setPage('memory');setMemorySubtab('timeline');});
  $('[data-home-open-threads]')?.addEventListener('click',()=>{setPage('people');setPeopleSubtab('threads');});
- const modelRequests=new Map(),dirtyApi=new Set();let autoStartDirty=false,autoScope=null,personEditor=null,knowledgeView=null;let runtimeLogPage='';let management=null,customManagement=null,logView=null,dictionaryView=null,recallView=null,mergeView=null,focusArchiveView=null,timelineView=null,longThreadsView=null;let presetView=null,journalView=null,memoryRetrospectiveView=null,taskMonitorView=null;let floating=null,lastFeedbackId=null,noticeText='就绪',noticeLevel='info';
+ const modelRequests=new Map(),dirtyApi=new Set();let autoStartDirty=false,autoScope=null,personEditor=null,knowledgeView=null;let runtimeLogPage='';let management=null,customManagement=null,logView=null,dictionaryView=null,recallView=null,mergeView=null,focusArchiveView=null,timelineView=null,directoryView=null,longThreadsView=null,floorStars=null;let presetView=null,journalView=null,memoryRetrospectiveView=null,taskMonitorView=null;let floating=null,lastFeedbackId=null,noticeText='就绪',noticeLevel='info';
  function feedback(text,level='info',toast=false){noticeText=text;noticeLevel=level;floating?.setNotice(text,level);if(toast)host.toastr?.[['success','error','warning','info'].includes(level)?level:'info']?.(text,UI_PRODUCT_LABEL,{escapeHtml:true});}
  function resetModels(kind){const pending=modelRequests.get(kind);pending?.abort();modelRequests.delete(kind);if(pending)feedback('模型列表请求已取消，请按当前配置重新拉取。');const list=$(`[data-model-list="${kind}"]`);if(list){list.innerHTML='<option value="">先拉取模型列表，也可以在下方直接输入</option>';list.disabled=true;}const b=$(`[data-action="models-${kind}"]`);if(b){b.disabled=false;b.textContent='拉取模型列表';}if($(`[data-model-status="${kind}"]`))$(`[data-model-status="${kind}"]`).textContent='';floating?.setBusy(Boolean(app?.state.busy)||modelRequests.size>0);}
  function resetAllModels(){for(const kind of Object.keys(API_INFO))resetModels(kind);}
@@ -552,7 +553,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
     const waiting=$('[data-summary-queued]'),queued=s.queuedSummaryPlans??[];
     if(waiting){waiting.hidden=!queued.length;waiting.textContent=queued.map(p=>`已排队 ${p.requested.startIndex}–${p.requested.endIndex} 楼 · ${p.plannedBatches} 批`).join('；');}
     floating?.setBusy(s.busy||modelRequests.size>0);
-    floating?.setTaskMonitor(s.taskMonitor);
+    floating?.setTaskMonitor(s.taskMonitor);floorStars?.paint(s);
     if(floating?.window.hidden)return;
     taskMonitorView?.paint(s.taskMonitor);
     journalView?.paint(s,currentPage);
@@ -564,7 +565,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
     }
     if(currentPage==='home')paintPhoneHome(panel,s);
     const memory=currentPage==='memory';
-    if(memory&&memorySubtab==='timeline')timelineView?.paint(s);
+    if(memory&&memorySubtab==='timeline')timelineView?.paint(s);if(memory&&memorySubtab==='directory')directoryView?.paint(s);
     if(memory&&memorySubtab==='focus')focusArchiveView?.paint(s);
     if(memory&&memorySubtab==='records')paintCards();
     if((memory&&memorySubtab==='records')||homeTasks||currentPage==='settings')management?.paint(s,{memory:memory&&memorySubtab==='records',batches:homeTasks||currentPage==='settings'});
@@ -641,7 +642,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
    finally{if(modelRequests.get(kind)===request){modelRequests.delete(kind);fetchButton.disabled=false;fetchButton.textContent='拉取模型列表';floating?.setBusy(Boolean(readViewState(app).busy)||modelRequests.size>0);}}
  }
  async function run(fn,{name='',action=name,button:control}={}){
-const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'}连接测试`:name.startsWith('save-')?'保存设置':({'dynamic-persona':'动态人设操作','journal-write':'更新角色记录','custom-save-module':'保存区块','custom-save-module-value':'保存记录','custom-read-mvu':'读取 MVU','custom-import-modules':'导入区块','focus-run':'重点精记','focus-save':'保存重点精记','focus-pin':'更新置顶','focus-delete':'删除重点精记','thread-status':'更新伏笔状态','load-api-preset':'切换连接预设','save-api-preset':'保存连接预设',deletePerson:'删除人物',deleteRecord:'删除记录',open:'启用自动任务',assistant:'配置助手',beginner:'规则配置',summarize:'总结','focus-summary':'总结','parallel-summary':'并行补总结',analyze:'分析资料',vectors:'建立向量索引',import:'导入文件',remember:'保存记事'})[name];
+const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'}连接测试`:name.startsWith('save-')?'保存设置':({'dynamic-persona':'动态人设操作','journal-write':'更新角色记录','custom-save-module':'保存区块','custom-save-module-value':'保存记录','custom-read-mvu':'读取 MVU','custom-import-modules':'导入区块','focus-run':'重点精记','focus-save':'保存重点精记','focus-pin':'更新置顶','focus-delete':'删除重点精记','star-toggle':'更新重点楼层星标','directory-save':'更新大事记速查','thread-status':'更新伏笔状态','load-api-preset':'切换连接预设','save-api-preset':'保存连接预设',deletePerson:'删除人物',deleteRecord:'删除记录',open:'启用自动任务',assistant:'配置助手',beginner:'规则配置',summarize:'总结','focus-summary':'总结','parallel-summary':'并行补总结',analyze:'分析资料',vectors:'建立向量索引',import:'导入文件',remember:'保存记事'})[name];
    const isSummary=['summarize','focus-summary','focus-run','parallel-summary'].includes(name),isModels=name.startsWith('models-'),before=lastFeedbackId;
    if(control?.matches?.('[data-action="focus-summary"],[data-action="parallel-summary"]'))control=null;
    const oldLabel=control?.textContent;
@@ -942,7 +943,7 @@ $('[data-memory-page]')?.addEventListener('change',()=>{memoryCurrentPage=Math.m
  // Populate the real form at mount, before any explicit chat binding or request.
  mountSummaryApiPresets({panel,app,run,readPatch:()=>{const fields=collect(panel);return Object.fromEntries(SUMMARY_API_PRESET_KEYS.filter(k=>Object.hasOwn(fields,k)).map(k=>[k,fields[k]]));},onLoaded:()=>{for(const k of SUMMARY_API_PRESET_KEYS)dirtyApi.delete(k);$('[data-key="summary"]').value='';for(const kind of ['summary','focusSummary','assistant','supplement','knowledge'])resetModels(kind);fill({apiOnly:true});},onLoadedFocus:()=>{for(const k of ['focusSummaryFollowSummary','focusSummaryEndpoint','focusSummaryModel','focusSummaryEndpointMode','focusSummaryAuthMode'])dirtyApi.delete(k);if($('[data-key="focusSummary"]'))$('[data-key="focusSummary"]').value='';resetModels('focusSummary');fill({apiOnly:true});}});
  focusArchiveView=mountFocusArchive({panel,app,run,host:uiHost,onOpenApi:kind=>{setPage('api');const tab=$(`[data-api-tab="${kind}"]`);if(tab&&tab.getAttribute('aria-expanded')!=='true')tab.click();}});
- timelineView=mountMemo2Timeline({panel});
+ timelineView=mountMemo2Timeline({panel});directoryView=mountEventDirectory({panel,app,run,onJumpToFocus:(lo,hi,title)=>{setPage('memory');setMemorySubtab('focus');focusArchiveView?.prefillRange?.(lo,hi,title);}});floorStars=mountFloorStarButtons({documentRef,host,app});
  longThreadsView=mountLongThreads({panel,app,run});
  presetView=mountSummaryPresets({panel,app,run,host:uiHost,download});mergeView=mountMergeManagement({panel,app,run,host:uiHost});recallView=mountRecallView({panel,app,run,setPage,host:uiHost,download});logView=mountRuntimeLog({panel,app,run,host:uiHost,download});management=mountMemoryManagement({panel,app,run,host:uiHost});
  // Dictionary now belongs to memory reading. Legacy route callers still use
@@ -975,5 +976,5 @@ $('[data-memory-page]')?.addEventListener('change',()=>{memoryCurrentPage=Math.m
  let destroyed=false;
  Promise.resolve(app.loadApiSettings?.()).then(()=>{if(!destroyed){fill({apiOnly:true});paint(readViewState(app));return app.startChatTracking?.();}}).catch(e=>{if(!destroyed)feedback(`读取全局配置失败：${failureText(e)}`,'error');});
  return {panel,application:app,controller:controller??app.core,setPage,floating,openMemoryRecord,
-   async destroy(){destroyed=true;memoryArchive.dispose();peopleView?.dispose?.();confirmation.dispose();tagSettings?.removeEventListener('toggle',paintOpenedTags);memoryDictionary?.removeEventListener('toggle',paintMemoryDictionary);homeTaskCenter.removeEventListener('toggle',paintHomeTasks);for(const menu of workflowMenus)menu.removeEventListener('toggle',paintHomeTasks);updateSettings.removeEventListener('toggle',paintUpdateSettings);painting.dispose();clearTimeout(timer);resetAllModels();floating.destroy();await app.dispose?.();}};
+   async destroy(){destroyed=true;floorStars?.dispose?.();memoryArchive.dispose();peopleView?.dispose?.();confirmation.dispose();tagSettings?.removeEventListener('toggle',paintOpenedTags);memoryDictionary?.removeEventListener('toggle',paintMemoryDictionary);homeTaskCenter.removeEventListener('toggle',paintHomeTasks);for(const menu of workflowMenus)menu.removeEventListener('toggle',paintHomeTasks);updateSettings.removeEventListener('toggle',paintUpdateSettings);painting.dispose();clearTimeout(timer);resetAllModels();floating.destroy();await app.dispose?.();}};
 }

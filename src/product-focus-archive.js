@@ -21,6 +21,9 @@ export function normalizeFocusArchive(input = {}) {
   const keyDialogues = (Array.isArray(input.keyDialogues) ? input.keyDialogues : [])
     .map(q => typeof q === 'string' ? q.trim() : `${q?.speaker ? `${q.speaker}：` : ''}${q?.text ?? ''}`.trim())
     .filter(Boolean);
+  const starredFloors = Array.isArray(input.starredFloors)
+    ? [...new Set(input.starredFloors.map(Number).filter(n => Number.isInteger(n) && n >= 0))].sort((a, b) => a - b)
+    : [];
   const now = Date.now();
   return {
     id: typeof input.id === 'string' && input.id.trim() ? input.id.trim() : makeId('focus'),
@@ -28,6 +31,7 @@ export function normalizeFocusArchive(input = {}) {
     topic: String(input.topic ?? '').trim().slice(0, 240),
     startIndex,
     endIndex,
+    starredFloors,
     time: String(input.time ?? '').trim().slice(0, 120),
     location: String(input.location ?? '').trim().slice(0, 160),
     participants,
@@ -105,6 +109,9 @@ export function projectFocusArchiveCards(archives = []) {
 
 export function buildFocusSummaryRequest({
   messages = [],
+  starredFloorItems = [],
+  rangeRoutineSummaries = [],
+  recalledMemoryYaml = '',
   topic = '',
   startIndex = null,
   endIndex = null,
@@ -113,18 +120,54 @@ export function buildFocusSummaryRequest({
   stripRpg = true,
   extraExcludedTags = [],
 } = {}) {
-  const cleanedLines = (messages ?? []).map(m => {
-    const raw = String(m?.text ?? m?.mes ?? '');
-    const body = stripRpg ? stripNonStoryRpgBlocks(raw, { extraExcludedTags }) : raw.trim();
-    const who = m?.speaker || (m?.role === 'user' ? '玩家' : '剧情');
-    return `【${who}｜第${m?.index ?? '?'}楼】\n${body}`;
-  });
-  const userContent = [
-    topic ? `本次重点精记主题：${topic}` : '本次重点精记主题：请完整精记所选区间的核心重要剧情、关键对话与伏笔。',
+  const hasStarItems = Array.isArray(starredFloorItems) && starredFloorItems.length > 0;
+  const primaryBlocks = hasStarItems
+    ? starredFloorItems.map(item => {
+      const raw = String(item?.text ?? '');
+      const body = item?.alreadyCleaned ? raw.trim() : (stripRpg ? stripNonStoryRpgBlocks(raw, { extraExcludedTags }) : raw.trim());
+      const who = item?.speaker || (item?.role === 'user' ? '玩家' : '剧情');
+      const note = item?.note ? `\n（★玩家重点备注：${item.note}）` : '';
+      const bridge = item?.contextBefore ? `【前1楼语境衔接】${item.contextBefore}\n` : '';
+      return `${bridge}【★重点楼层｜第${item.floorIndex}楼｜${who}】${note}\n${body}`;
+    })
+    : (messages ?? []).map(m => {
+      const raw = String(m?.text ?? m?.mes ?? '');
+      const body = stripRpg ? stripNonStoryRpgBlocks(raw, { extraExcludedTags }) : raw.trim();
+      const who = m?.speaker || (m?.role === 'user' ? '玩家' : '剧情');
+      return `【${who}｜第${m?.index ?? '?'}楼】\n${body}`;
+    });
+
+  const routineBlocks = (Array.isArray(rangeRoutineSummaries) ? rangeRoutineSummaries : [])
+    .map(row => {
+      const tag = row.kind === 'macro' ? '批次大总结' : row.kind === 'anchor' ? '前序批次锚点' : '常规小总结';
+      const head = [tag, row.floorLabel, row.time, row.location].filter(Boolean).join('｜');
+      const actors = Array.isArray(row.participants) && row.participants.length ? `\n参与人：${row.participants.join('、')}` : '';
+      const titleLine = row.title && !String(row.summary ?? '').startsWith(row.title) ? `\n标题：${row.title}` : '';
+      return `[${head}]${actors}${titleLine}\n${String(row.summary ?? '').trim()}`;
+    })
+    .filter(Boolean);
+
+  const starFloorsLabel = hasStarItems
+    ? `本次包含 ★ 重点标记楼层：第 ${starredFloorItems.map(x => x.floorIndex).join('、')} 楼`
+    : '';
+
+  const sections = [
+    topic
+      ? `本次重点精记主题：${topic}`
+      : '本次重点精记主题：请围绕所选区间的 ★ 重点楼层（及上下文脉络），完整精记核心转折剧情、关键原话、知情范围与伏笔影响。',
     Number.isInteger(startIndex) && Number.isInteger(endIndex) ? `所选范围：第 ${startIndex} 至 ${endIndex} 楼` : '',
-    '正文如下：',
-    cleanedLines.join('\n\n---\n\n'),
-  ].filter(Boolean).join('\n\n');
+    starFloorsLabel,
+  ].filter(Boolean);
+
+  if (typeof recalledMemoryYaml === 'string' && recalledMemoryYaml.trim()) {
+    sections.push(`## 一、Memo 记忆库关联历史档案（内部召回的前情事件、人物关系演变与长期伏笔，供连贯对照）\n${recalledMemoryYaml.trim()}`);
+  }
+  if (routineBlocks.length) {
+    sections.push(`## 二、本区间既有常规总结脉络（补齐 ★ 重点楼层之间的过渡背景）\n${routineBlocks.join('\n\n')}`);
+  }
+  sections.push(`## 三、本次需要高保真精记的${hasStarItems ? ' ★ 重点楼层' : ''}正文\n${primaryBlocks.join('\n\n---\n\n')}`);
+
+  const userContent = sections.join('\n\n');
 
   return {
     ...(model ? { model } : {}),
@@ -137,7 +180,7 @@ export function buildFocusSummaryRequest({
   };
 }
 
-export function parseFocusSummaryResponse(rawText, { startIndex = null, endIndex = null, topic = '', pinned = false, model = '' } = {}) {
+export function parseFocusSummaryResponse(rawText, { startIndex = null, endIndex = null, starredFloors = [], topic = '', pinned = false, model = '' } = {}) {
   const parsed = parseMemo2Yaml(rawText);
   const src = parsed.focusArchive ?? parsed.microSummaries?.[0] ?? parsed.macroSummary;
   if (!src) throw new Error('重点精记返回中未包含可解析的“重点精记”内容');
@@ -146,6 +189,7 @@ export function parseFocusSummaryResponse(rawText, { startIndex = null, endIndex
     topic,
     startIndex,
     endIndex,
+    starredFloors,
     time: src.time || '',
     location: Array.isArray(src.location) ? src.location.join('、') : (src.location || ''),
     participants: src.participants ?? [],

@@ -69,6 +69,7 @@ function viewAutomaticPlan(){
 // clicks with multi-megabyte synchronous deep clones (2,593+ cards / 735+ dict).
 const SHARED_READONLY_VIEW_KEYS = new Set([
   'cards', 'batches', 'records', 'rawRecords', 'deletedRecords', 'focusArchives',
+  'starredFloors', 'directoryOverrides',
   'documents', 'history', 'moduleSnapshots', 'merges', 'preview', 'actual',
 ]);
 
@@ -80,10 +81,14 @@ function readViewState(){
     const cardRevision=appScope.viewIdentity(appScope.state.cards);
     const batchRevision=appScope.viewIdentity(appScope.state.batches);
     const focusRevision=appScope.viewIdentity(appScope.state.focusArchives);
+    const starRevision=appScope.viewIdentity(appScope.state.starredFloors);
+    const directoryRevision=appScope.viewIdentity(appScope.state.directoryOverrides);
     return lazyViewState({...readers,
       cardRevision:()=>cardRevision,
       batchRevision:()=>batchRevision,
       focusRevision:()=>focusRevision,
+      starRevision:()=>starRevision,
+      directoryRevision:()=>directoryRevision,
       dictRevision:()=>appScope.dictionaryRevision,
       automatic:()=>viewAutomaticPlan(),
       autoRunning:()=>appScope.autoRunning,

@@ -15,6 +15,10 @@ const copy = {
   coldRecallBudgetUnits:['远期加权冷召回预算','默认 3500 单位，用于 100 轮以前的多信号概念联想与历史伏笔召回。'],
   focusBudgetUnits:['重点精记优先预算','默认 2500 单位，置顶与命中的重点精记享有最高优先级。'],
   coldRecallLimit:['远期冷召回条数上限','默认 8 条，防止数百楼高频人物触发过多旧记录。'],
+  starButtonEnabled:['聊天楼层顶栏左侧显示 ★ 重点标记','直接在消息顶栏 ... 按钮左侧挂载 ★，一点即标，日常总结自动加权，重点精记精准提取。'],
+  starRenderTailCount:['楼层 ★ 挂载尾窗楼数','默认仅在最近 12 层可见消息挂载 ★，契合虚拟滚动与后台隐藏 20 楼策略，手机端零卡顿。'],
+  directoryInjectionEnabled:['注入远期大事速查目录（严格无楼号）','零额外 API 为 100 轮以前冷历史生成单行大事目录（防漏人漏伏笔），超长存档自动折叠不膨胀。'],
+  directoryBudgetUnits:['远期大事速查预算','默认 1200 独立单位（封顶约 45 行），与当轮已展开详情自动去重。'],
   focusSummaryFollowSummary:['沿用日常总结连接（默认）','关闭后可为“重点精记”单独绑定更强的独立 API 地址、模型与 Key，不改动日常总结模型。'],
   focusSummaryOutputTokens:['重点精记回复上限（Token，0为不限）','默认 8192，用于高保真长篇精记。'],
   focusSummaryDeadlineMs:['重点精记超时（毫秒）','默认 300000（5 分钟），仅影响重点精记调用。'],
@@ -113,7 +117,7 @@ const advanced = (title, keys) => `<details class="memo-advanced memo-option-gro
 const card = (title, body) => `<details class="memo-card memo-option-group"><summary><h4>${title}</h4></summary>${body}</details>`;
 
 export const SETTING_GROUPS = Object.freeze({
-  memo2: ['memo2Enabled','memo2YamlOutput','autoStripRpgBlocks','hotWindowFloors','warmWindowFloors','recentBudgetUnits','activeStateBudgetUnits','coldRecallBudgetUnits','focusBudgetUnits','coldRecallLimit'],
+  memo2: ['memo2Enabled','memo2YamlOutput','autoStripRpgBlocks','starButtonEnabled','starRenderTailCount','directoryInjectionEnabled','directoryBudgetUnits','hotWindowFloors','warmWindowFloors','recentBudgetUnits','activeStateBudgetUnits','coldRecallBudgetUnits','focusBudgetUnits','coldRecallLimit'],
   recording: ['summaryCurrentOnly','messageCount','summaryReviewEnabled','summaryStaged','recordingRules','focusMode','autoMergeEnabled','autoQualityEnabled','qualityBatchRecords','inputBudgetUnits','outputBudgetUnits','excludedTags','summaryBatchSize'],
   automatic: ['autoSummaryEnabled','autoSummaryEvery','autoKeepRecent'],
   injection: ['injectionEnabled','retrievalLimit','retrievalBudgetUnits','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','injectionPosition','injectionRole','injectionLogEnabled','skillEvidenceEnabled'],
@@ -125,7 +129,7 @@ export const SETTING_GROUPS = Object.freeze({
 });
 export function settingsSection(kind) {
   const keys = SETTING_GROUPS[kind];
-  if (kind === 'memo2') return card('Memo 2.0 架构与三层宽裕预算',fields(['memo2Enabled','memo2YamlOutput','autoStripRpgBlocks'])+'<div class="memo-grid">'+fields(['hotWindowFloors','warmWindowFloors','recentBudgetUnits','activeStateBudgetUnits','coldRecallBudgetUnits','focusBudgetUnits','coldRecallLimit'])+'</div><p class="memo-help">默认总预算约 12,500–15,000 单位（按次计费宽裕配置，不压缩丢细节）。旧版 1.x 记忆档案无需重跑即可自动分层召回。</p>');
+  if (kind === 'memo2') return card('Memo 2.0 架构与三层宽裕预算',fields(['memo2Enabled','memo2YamlOutput','autoStripRpgBlocks','starButtonEnabled','directoryInjectionEnabled'])+'<div class="memo-grid">'+fields(['starRenderTailCount','directoryBudgetUnits','hotWindowFloors','warmWindowFloors','recentBudgetUnits','activeStateBudgetUnits','coldRecallBudgetUnits','focusBudgetUnits','coldRecallLimit'])+'</div><p class="memo-help">默认总预算约 13,500–16,000 单位（按次计费宽裕配置，不压缩丢细节）。旧版 1.x 记忆档案无需重跑即可自动分层召回并生成大事记速查表。</p>');
   if (kind === 'recording') return card('共同记录偏好',fields(['summaryCurrentOnly','recordingRules','focusMode'])+'<p class="memo-help">正常游戏只需配置 API 与自动楼层规则。下方校对不是必需，开启会增加请求与等待；已有选择不会因升级改变。</p>'+advanced('可选校对（额外调用）',['summaryReviewEnabled','summaryStaged','autoMergeEnabled','autoQualityEnabled','qualityBatchRecords'])+button('per-call-mode','使用单次主总结（关闭额外校对）')+'<p class="memo-help">双次复核：每批两次；分工总结：每批两次；自动校对与合并还会按候选追加请求。双次模式超过预算会提示调整，不暗中拆批。</p>'+advanced('总结高级设置',['messageCount','inputBudgetUnits','outputBudgetUnits','excludedTags','summaryBatchSize']));
   if (kind === 'automatic') return card('自动总结',setting('autoSummaryEnabled').replace('<input','<input disabled')+fields(['autoSummaryEvery','autoKeepRecent'])+field('当前聊天从哪楼起算','<input data-auto-start type="number" min="0" value="1">')+'<p class="memo-help">新聊天默认从第 1 楼；需要包含开场白可填 0。老聊天会接着已连续总结的楼层处理。改起点只改变后续处理范围，不伪造此前的总结。</p><div class="memo-packet" data-auto-progress role="status"></div><div class="memo-actions"><button type="button" data-action="auto-save">保存自动设置</button></div><div class="memo-actions"><button type="button" data-action="auto-start">启用自动</button><button type="button" data-action="auto-pause">暂停自动</button><button type="button" data-action="auto-process">处理下一批</button></div>');
   if (kind === 'injection') return card('注入内容',fields(['injectionEnabled','retrievalLimit','retrievalBudgetUnits','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','skillEvidenceEnabled'])+'<div hidden data-injection-internals>'+fields(['injectionPosition','injectionRole','injectionLogEnabled'])+'</div>');

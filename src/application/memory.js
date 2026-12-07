@@ -12,10 +12,14 @@ import { editKeepsakePatch } from '../character-journal.js';
 import { normalizeTags } from '../product-dictionary.js';
 import { factSubject, factKey, factValue } from '../product-person-profiles.js';
 import { FOCUS_ARCHIVE_STORE_KEY, normalizeFocusArchive, projectFocusArchiveCards } from '../product-focus-archive.js';
+import { STARRED_FLOORS_STORE_KEY, normalizeStarredFloor, normalizeStarredFloorList, extractStarFloorSnapshot } from '../product-starred-floors.js';
+import { DIRECTORY_OVERRIDES_STORE_KEY, normalizeDirectoryOverrides } from '../memo2-directory.js';
+import { stripNonStoryRpgBlocks } from '../memo2-summary.js';
 
 /** memory orchestration. Dependencies are limited by service-contracts.js. */
 export function createMemoryService(appScope) {
 const openingCards=new Map();
+let starWriteChain=Promise.resolve();
 async function migrateWorkspace(){
     if(await appScope.globalWorkspace.read('legacy-imported'))return;
     // Only the chat explicitly opened by the user is eligible. Never scan chats.
@@ -68,13 +72,17 @@ async function refresh({savedOnly=false,recheckSources=false,boundOnly=false,sum
     appScope.state.deletedRecords=[...new Map(all.filter(r=>view.controls?.deletedRecords?.[r.id]).map(r=>[r.id,r])).values()];
     appScope.state.rawRecords=filtered;appScope.state.memoryControls=view.controls??{};
     appScope.state.summaryHold=view.controls?.automation?.summaryHold??null;
-    const [loadedQuality,loadedRetrospective,loadedMerges,loadedFocusArchives]=await Promise.all([
+    const [loadedQuality,loadedRetrospective,loadedMerges,loadedFocusArchives,loadedStarredFloors,loadedDirectoryOverrides]=await Promise.all([
       bound.read(QUALITY_STORE_KEY,{}),
       bound.read(RETROSPECTIVE_STORE_KEY,null),
       bound.read(MERGE_STORE_KEY,{}),
       bound.read(FOCUS_ARCHIVE_STORE_KEY,[]),
+      bound.read(STARRED_FLOORS_STORE_KEY,[]),
+      bound.read(DIRECTORY_OVERRIDES_STORE_KEY,{}),
     ]);check();
     appScope.state.focusArchives=Array.isArray(loadedFocusArchives)?loadedFocusArchives.map(normalizeFocusArchive):[];
+    appScope.state.starredFloors=normalizeStarredFloorList(loadedStarredFloors);
+    appScope.state.directoryOverrides=normalizeDirectoryOverrides(loadedDirectoryOverrides);
     appScope.qualitySaved=loadedQuality;
     appScope.state.records=projectQualityRecords(filtered,appScope.qualitySaved,view.controls,{copyUnchanged:false});
     appScope.state.quality=qualityStatus(filtered,appScope.qualitySaved,view.controls,appScope.state.records);
@@ -372,5 +380,136 @@ async function updateThreadStatus(id,state){
     await refresh();
     appScope.setMessage(`伏笔状态已更新为：${({accepted:'进行中',in_progress:'推进中',completed:'已完结',canceled:'已取消'})[state]}`);
   }
-  return Object.freeze({ migrateWorkspace, refresh, syncModulesQuietly, normalizeBatchRanges, readBatches, deleteRecord, deletePerson, deleteRecords, restoreRecord, editRecord, editPersonProfile, saveCharacterKeepsake, hideRecord, restoreHidden, saveFocusArchive, editFocusArchive, deleteFocusArchive, togglePinFocusArchive, updateThreadStatus });
+async function toggleStarFloor(input={}){
+    appScope.assertCurrent();
+    const floorIndex=Number(input?.floorIndex);
+    if(!Number.isInteger(floorIndex)||floorIndex<0)throw new Error('请提供有效的楼层号（≥ 0）');
+    if(!appScope.workspace?.isCurrent()){
+      await appScope.followCurrentChat();
+      appScope.assertCurrent();
+      if(!appScope.workspace?.isCurrent())throw new Error('当前没有可读取的聊天');
+    }
+    const bound=appScope.workspace,token=appScope.epoch;
+    const current=normalizeStarredFloorList(appScope.state.starredFloors??[]);
+    const existing=current.find(x=>x.floorIndex===floorIndex);
+    const nextStarred=typeof input?.starred==='boolean'?input.starred:!existing;
+
+    if(!nextStarred){
+      const nextList=current.filter(x=>x.floorIndex!==floorIndex);
+      appScope.state.starredFloors=nextList;
+      appScope.recallChanged();
+      appScope.notify();
+      starWriteChain=starWriteChain.catch(()=>{}).then(async()=>{
+        if(appScope.epoch!==token||appScope.workspace!==bound||!bound.isCurrent())return;
+        await bound.write(STARRED_FLOORS_STORE_KEY,normalizeStarredFloorList(appScope.state.starredFloors??[]));
+      });
+      await starWriteChain;
+      return {floorIndex,starred:false};
+    }
+
+    const settings=appScope.core.settings??{};
+    const stripRpg=settings.autoStripRpgBlocks!==false;
+    const extraExcludedTags=String(settings.excludedTags??'').split(/[,，\s]+/).filter(Boolean);
+    const snapshot=input?.cachedText
+      ? input
+      : {
+        ...extractStarFloorSnapshot({host:appScope.host,floorIndex,stripRpg,extraExcludedTags}),
+        ...input,
+      };
+    const entry=normalizeStarredFloor({
+      ...existing,
+      ...snapshot,
+      floorIndex,
+      createdAt:existing?.createdAt??Date.now(),
+      updatedAt:Date.now(),
+    });
+    const nextList=normalizeStarredFloorList([...current.filter(x=>x.floorIndex!==floorIndex),entry]);
+    // Immediate 0ms state update without rebuilding 2,500+ memory cards!
+    appScope.state.starredFloors=nextList;
+    appScope.recallChanged();
+    appScope.notify();
+
+    // If starred by floor number when the floor was already hidden/unmounted from live chat,
+    // attempt a lightweight 2-floor independent read in the background to populate cachedText.
+    const hydrateIfNeeded=async()=>{
+      if(entry.cachedText||!appScope.core.readIndependentRange)return;
+      try{
+        const range=await appScope.core.readIndependentRange({startIndex:Math.max(0,floorIndex-1),endIndex:floorIndex});
+        if(appScope.epoch!==token||appScope.workspace!==bound||!bound.isCurrent())return;
+        const msg=(range.messages??[]).find(m=>m.index===floorIndex);
+        if(!msg?.text)return;
+        const prev=(range.messages??[]).find(m=>m.index===floorIndex-1);
+        const cleanBody=stripRpg?stripNonStoryRpgBlocks(msg.text,{extraExcludedTags}):String(msg.text).trim();
+        const prevClean=prev?.text?(stripRpg?stripNonStoryRpgBlocks(prev.text,{extraExcludedTags}):String(prev.text).trim()):'';
+        const prevWho=prev?.speaker||(prev?.role==='user'?'玩家':'前文');
+        const contextBefore=prevClean?`【第${floorIndex-1}楼｜${prevWho}】：${prevClean.length>340?`…${prevClean.slice(-340)}`:prevClean}`.slice(0,400):'';
+        const listNow=normalizeStarredFloorList(appScope.state.starredFloors??[]);
+        const idxNow=listNow.findIndex(x=>x.floorIndex===floorIndex);
+        if(idxNow>=0&&!listNow[idxNow].cachedText){
+          listNow[idxNow]=normalizeStarredFloor({
+            ...listNow[idxNow],
+            sourceId:listNow[idxNow].sourceId||String(msg.id??''),
+            hashPrefix:listNow[idxNow].hashPrefix||String(msg.hash??'').slice(0,16),
+            speaker:listNow[idxNow].speaker||String(msg.speaker??''),
+            role:listNow[idxNow].role||(msg.role==='user'?'user':'assistant'),
+            cachedText:cleanBody.slice(0,4500),
+            contextBefore,
+            updatedAt:Date.now(),
+          });
+          appScope.state.starredFloors=listNow;
+          appScope.notify();
+        }
+      }catch{/* optional background hydration */}
+    };
+
+    starWriteChain=starWriteChain.catch(()=>{}).then(async()=>{
+      await hydrateIfNeeded();
+      if(appScope.epoch!==token||appScope.workspace!==bound||!bound.isCurrent())return;
+      await bound.write(STARRED_FLOORS_STORE_KEY,normalizeStarredFloorList(appScope.state.starredFloors??[]));
+    });
+    await starWriteChain;
+    return {floorIndex,starred:true,entry:appScope.state.starredFloors.find(x=>x.floorIndex===floorIndex)??entry};
+  }
+
+async function markStarFloorsFocused(floorIndices=[],archiveId=null){
+    if(!Array.isArray(floorIndices)||!floorIndices.length||!appScope.workspace?.isCurrent())return;
+    const targetSet=new Set(floorIndices.map(Number).filter(Number.isInteger));
+    if(!targetSet.size)return;
+    const current=normalizeStarredFloorList(appScope.state.starredFloors??[]);
+    let changed=false;
+    const nextList=current.map(item=>{
+      if(!targetSet.has(item.floorIndex)||item.focusedArchiveId===archiveId)return item;
+      changed=true;
+      return {...item,focusedArchiveId:archiveId,updatedAt:Date.now()};
+    });
+    if(!changed)return;
+    appScope.state.starredFloors=nextList;
+    const bound=appScope.workspace,token=appScope.epoch;
+    starWriteChain=starWriteChain.catch(()=>{}).then(async()=>{
+      if(appScope.epoch!==token||appScope.workspace!==bound||!bound.isCurrent())return;
+      await bound.write(STARRED_FLOORS_STORE_KEY,normalizeStarredFloorList(appScope.state.starredFloors??[]));
+    });
+    await starWriteChain;
+    appScope.notify();
+  }
+
+async function saveDirectoryOverride(id,patch={}){
+    appScope.assertCurrent();
+    const key=String(id??'').trim();
+    if(!key)throw new Error('缺少速查条目 ID');
+    if(!appScope.workspace?.isCurrent())throw new Error('请先打开聊天');
+    const prev=appScope.state.directoryOverrides?.[key]??{};
+    const merged=patch?.reset
+      ? Object.fromEntries(Object.entries(appScope.state.directoryOverrides??{}).filter(([k])=>k!==key))
+      : normalizeDirectoryOverrides({
+        ...(appScope.state.directoryOverrides??{}),
+        [key]:{...prev,...patch,updatedAt:Date.now()},
+      });
+    appScope.state.directoryOverrides=merged;
+    await appScope.workspace.write(DIRECTORY_OVERRIDES_STORE_KEY,merged);
+    appScope.recallChanged();
+    appScope.setMessage(patch?.reset?'已恢复该条大事记速查默认内容':'大事记速查已更新，后续召回自动生效');
+    return merged[key]??null;
+  }
+  return Object.freeze({ migrateWorkspace, refresh, syncModulesQuietly, normalizeBatchRanges, readBatches, deleteRecord, deletePerson, deleteRecords, restoreRecord, editRecord, editPersonProfile, saveCharacterKeepsake, hideRecord, restoreHidden, saveFocusArchive, editFocusArchive, deleteFocusArchive, togglePinFocusArchive, updateThreadStatus, toggleStarFloor, markStarFloorsFocused, saveDirectoryOverride });
 }

@@ -919,7 +919,7 @@ export async function buildPersonaBudgetPlan(attributePlan, settings, { focusQue
   };
 }
 
-export async function recallMemory(cards, query, settings, { vectorAdapter = null, reranker = null, signal, indexCache = null, scopeKey, revision, dictionary=null,focusQuery=query,ordinaryQuery=focusQuery,characterQuery=query,sceneContext='',dossierPeople=[],dossierProfiles=[],playerName='',customModules=[] } = {}) {
+export async function recallMemory(cards, query, settings, { vectorAdapter = null, reranker = null, signal, indexCache = null, scopeKey, revision, dictionary=null,focusQuery=query,ordinaryQuery=focusQuery,characterQuery=query,sceneContext='',dossierPeople=[],dossierProfiles=[],playerName='',customModules=[],starredFloors=[],directoryOverrides={},excludeCardIds=null,includeDirectory=true } = {}) {
   if(settings.sceneClock)settings={...settings,storyDate:settings.sceneClock.status==='known'?settings.sceneClock.date??'':''};
   // Memo 2.0 Three-Tier YAML Recall route (default enabled in product settings)
   if(settings.memo2Enabled===true && settings.memo2YamlOutput!==false){
@@ -936,6 +936,10 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
       sceneContext,
       dossierPeople,
       customModules,
+      starredFloors,
+      directoryOverrides,
+      excludeCardIds,
+      includeDirectory,
       sceneTime: currentSceneTime(settings),
     });
   }
@@ -1408,7 +1412,7 @@ export async function recallMemory(cards, query, settings, { vectorAdapter = nul
     }
   }
   // Adaptive multi-topic interleaving: when multiple distinct non-casual
-  // anchors (e.g. 《两仪参同契》, 石学晋, 霜月严十郎) match the candidate pool,
+  // anchors (e.g. an explicit 《Title》, an off-stage mentor, and an on-stage actor) match the candidate pool,
   // give each anchor its best representative upfront so no single entity
   // monopolizes all slots (single-axis deep dives remain untouched).
   if(coreAnchors.length>=2){

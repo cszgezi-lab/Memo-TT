@@ -132,9 +132,19 @@ function normalizeLocation(loc) {
  * Convert parsed Memo 2.0 YAML into a valid standard DraftBundle compatible
  * with MemoryRepository, validateDraftBundle, batch management & archives.
  */
-export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages = [], customModules = [] } = {}) {
+export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages = [], customModules = [], starredFloors = [] } = {}) {
   if (parsed?._format === 'legacy_json' && parsed.rawBundle) {
     return clone(parsed.rawBundle);
+  }
+
+  const starredFloorSet = new Set();
+  const starredIdSet = new Set();
+  for (const s of Array.isArray(starredFloors) ? starredFloors : []) {
+    if (Number.isInteger(s?.floorIndex) && s.floorIndex >= 0) starredFloorSet.add(s.floorIndex);
+    if (typeof s?.sourceId === 'string' && s.sourceId.trim()) starredIdSet.add(s.sourceId.trim());
+  }
+  for (const m of sourceMessages ?? []) {
+    if (m?.id && starredIdSet.has(String(m.id)) && Number.isInteger(m.index)) starredFloorSet.add(m.index);
   }
 
   const allSourceRefs = matchSourceRefs([], sourceMessages);
@@ -173,10 +183,12 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
     const location = normalizeLocation(micro.location);
     const time = String(micro.time ?? '').trim();
     const id = stableRecordId('m2-micro', [minFloor, maxFloor, idx, title, refs.map(r => r.sourceId)]);
+    const hasStar = refFloors.some(f => starredFloorSet.has(f));
     events.push({
       id,
       memo2Version: 2,
       summaryTier: 'micro',
+      ...(hasStar ? { starred: true } : {}),
       title,
       description: body || title,
       recallSummary: body.length > 180 ? `${body.slice(0, 180).trimEnd()}…` : (body || title),
@@ -191,7 +203,7 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
       state: 'completed',
       epistemicStatus: 'observed',
       perspective: 'third_person',
-      importance: 7,
+      importance: hasStar ? 10 : 7,
       sourceRefs: refs,
     });
   }
@@ -427,9 +439,18 @@ export function cleanLegacyCharacterFacts(factCards, { query = '', limit = 6 } =
  * floor window lacks native Memo 2.0 `大总结` cards.
  */
 export function synthesizeLegacyMacroWindows(cards, { startFloor, endFloor, windowSize = 20 } = {}) {
+  const floorCache = new WeakMap();
+  const floorsOf = c => {
+    let fl = floorCache.get(c);
+    if (!fl) {
+      fl = sourceFloors(c);
+      floorCache.set(c, fl);
+    }
+    return fl;
+  };
   const eligible = (cards ?? []).filter(c => {
     if (c.category !== 'events' || c.isFocusArchive) return false;
-    const floors = sourceFloors(c);
+    const floors = floorsOf(c);
     if (!floors.length) return false;
     const maxF = Math.max(...floors);
     return maxF >= startFloor && maxF <= endFloor;
@@ -438,7 +459,7 @@ export function synthesizeLegacyMacroWindows(cards, { startFloor, endFloor, wind
 
   const buckets = new Map();
   for (const card of eligible) {
-    const maxF = Math.max(...sourceFloors(card));
+    const maxF = Math.max(...floorsOf(card));
     const bucketKey = Math.floor(maxF / Math.max(5, windowSize));
     if (!buckets.has(bucketKey)) buckets.set(bucketKey, []);
     buckets.get(bucketKey).push(card);
@@ -448,7 +469,7 @@ export function synthesizeLegacyMacroWindows(cards, { startFloor, endFloor, wind
     .sort((a, b) => a[0] - b[0])
     .map(([, group]) => {
       const sorted = [...group].sort((a, b) => {
-        const fa = Math.min(...sourceFloors(a)), fb = Math.min(...sourceFloors(b));
+        const fa = Math.min(...floorsOf(a)), fb = Math.min(...floorsOf(b));
         return fa - fb;
       });
       // Keep top-importance or chronological key events to form a rich, lossless batch arc
@@ -457,7 +478,7 @@ export function synthesizeLegacyMacroWindows(cards, { startFloor, endFloor, wind
         : [...sorted]
           .sort((a, b) => (b.importanceLevel ?? 3) - (a.importanceLevel ?? 3) || (b.description?.length ?? 0) - (a.description?.length ?? 0))
           .slice(0, 5)
-          .sort((a, b) => Math.min(...sourceFloors(a)) - Math.min(...sourceFloors(b)));
+          .sort((a, b) => Math.min(...floorsOf(a)) - Math.min(...floorsOf(b)));
       const participants = [...new Set(picked.flatMap(e => e.participants ?? []))].slice(0, 10);
       const locations = [...new Set(picked.map(e => String(e.location ?? '').trim()).filter(Boolean))].slice(0, 4);
       const times = [...new Set(picked.map(e => narrativeText(e.temporal?.occurredAt ?? e.temporal)).filter(Boolean))];
@@ -468,7 +489,7 @@ export function synthesizeLegacyMacroWindows(cards, { startFloor, endFloor, wind
         const clipped = body.length > 170 ? `${body.slice(0, 170).trimEnd()}…` : body;
         return title && !clipped.startsWith(title) ? `【${title}】${clipped}` : clipped;
       }).join('\n');
-      const allFloors = picked.flatMap(sourceFloors);
+      const allFloors = picked.flatMap(floorsOf);
       return {
         id: `legacy-macro-${Math.min(...allFloors)}-${Math.max(...allFloors)}`,
         synthetic: true,

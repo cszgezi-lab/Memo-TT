@@ -13,7 +13,7 @@ let lastTurnRecall=null;
 
 function captureRecallSnapshot(){
     if(appScope.currentMemoryMutation())return null;
-    return {memoryCards:appScope.state.cards,cards:[...appScope.state.cards,...(appScope.core.settings.knowledgeEnabled?appScope.knowledgeCache.filter(card=>!appScope.state.hidden.includes(card.id)):[])],settings:appScope.core.settings,dictionary:appScope.activeDictionary(),revision:appScope.recallRevision,safetyRevision:appScope.recallSafetyRevision};
+    return {memoryCards:appScope.state.cards,cards:[...appScope.state.cards,...(appScope.core.settings.knowledgeEnabled?appScope.knowledgeCache.filter(card=>!appScope.state.hidden.includes(card.id)):[])],settings:appScope.core.settings,dictionary:appScope.activeDictionary(),starredFloors:appScope.state.starredFloors??[],directoryOverrides:appScope.state.directoryOverrides??{},revision:appScope.recallRevision,safetyRevision:appScope.recallSafetyRevision};
   }
 
 function recallChanged({ clear = false, vectors = false, scheduleVectors = true, publicationOnly=false } = {}) {
@@ -55,7 +55,7 @@ function externalState({full=false}={}) {
     const result=JSON.stringify(values);return full||result.length<=4000?result:'所选外部状态过长，请缩小字段路径';
   }
 
-async function preview(query, { online = false, context='',characterContext=context,sceneContext='',clock=null,snapshot=null,dossierPeople=[],dossierProfiles=[],signal,publish=true } = {}) {
+async function preview(query, { online = false, context='',characterContext=context,sceneContext='',clock=null,snapshot=null,dossierPeople=[],dossierProfiles=[],excludeCardIds=null,includeDirectory=true,signal,publish=true } = {}) {
     appScope.assertCurrent(); if(appScope.state.stale) throw new Error('正文已修改，先重新整理');
     if(appScope.currentMemoryMutation())throw appScope.pendingMemoryMutation();
     if (appScope.recallBusy&&!snapshot) throw new Error('记忆正在更新，请稍后检索');
@@ -78,7 +78,7 @@ async function preview(query, { online = false, context='',characterContext=cont
       const name=mvuContext(appScope.host)?.name1;
       if(typeof name==='string'&&name.length<=160)playerName=name.trim();
     }catch{/* Optional identity unavailable: preserve ordinary recall and uncertainty. */}
-    const result = await recallMemory(cards, lookup, {...settings,storyDate:clock.date??'',sceneClock:clock}, { ...(online ? await retrievalAdapters(await selectRecallCardsAsync(cards, settings,{signal:op.signal})) : {}),signal:op.signal, indexCache: appScope.recallCache, scopeKey: stableStringify(appScope.boundScope), revision, dictionary:snapshot?.dictionary??appScope.activeDictionary(),focusQuery:query,ordinaryQuery:context?[query,context].join('\n'):query,characterQuery:[query,characterContext].filter(Boolean).join('\n'),sceneContext,dossierPeople,dossierProfiles,customModules:appScope.state.modules,...(settings.skillEvidenceEnabled===true?{playerName}:{} ) });
+    const result = await recallMemory(cards, lookup, {...settings,storyDate:clock.date??'',sceneClock:clock}, { ...(online ? await retrievalAdapters(await selectRecallCardsAsync(cards, settings,{signal:op.signal})) : {}),signal:op.signal, indexCache: appScope.recallCache, scopeKey: stableStringify(appScope.boundScope), revision, dictionary:snapshot?.dictionary??appScope.activeDictionary(),focusQuery:query,ordinaryQuery:context?[query,context].join('\n'):query,characterQuery:[query,characterContext].filter(Boolean).join('\n'),sceneContext,dossierPeople,dossierProfiles,customModules:appScope.state.modules,starredFloors:snapshot?.starredFloors??appScope.state.starredFloors??[],directoryOverrides:snapshot?.directoryOverrides??appScope.state.directoryOverrides??{},excludeCardIds,includeDirectory,...(settings.skillEvidenceEnabled===true?{playerName}:{} ) });
     result.sceneClock=clock;
     result.trace.timings.backgroundWaitMs=backgroundWaitMs;
     if(backgroundFallback){result.degraded=true;result.trace.vector={status:'skipped',reason:'background_pending'};}

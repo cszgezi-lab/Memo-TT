@@ -28,6 +28,8 @@ import {
   threadStateLabel,
 } from './memo2-schema.js';
 import { stripNonStoryRpgBlocks } from './memo2-summary.js';
+import { resolveStarredFloors, isCardStarred } from './product-starred-floors.js';
+import { buildEventDirectory, selectColdDirectoryForRecall } from './memo2-directory.js';
 
 /**
  * Cross-genre universal Chinese conceptual synonym clusters (Sci-Fi, Fantasy,
@@ -579,6 +581,7 @@ async function scoreColdAndFocusCandidates({
   settings,
   historyIntent,
   casualPeople = new Set(),
+  starredFloorSet = new Set(),
   signal,
 }) {
   const allSearchable = [...focusCards, ...coldCards];
@@ -839,6 +842,20 @@ async function scoreColdAndFocusCandidates({
       }
     }
 
+    // Signal 6b: Player `★` Starred Floor Weight Boost (1.55x — works both for
+    // batch-time `card.starred` AND post-hoc starring of already-summarized floors!)
+    const cardIsStarred = !isFocus && isCardStarred(card, starredFloorSet);
+    if (cardIsStarred) {
+      if (historyIntent && (rareTermHits > 0 || dampedPersonHits > 0)) {
+        hasSubstantiveSignal = true;
+        score = Math.max(score, 2.8);
+      }
+      if (score > 0) {
+        score *= 1.55;
+        reasons.push('★重点标记事件');
+      }
+    }
+
     // Signal 7: Focus Archive priority boost & pinned guarantee
     if (isFocus) {
       if (card.pinned) {
@@ -941,10 +958,22 @@ export async function recallMemoryMemo2(cards, query, settings, {
   sceneContext = '',
   dossierPeople = [],
   customModules = [],
+  starredFloors = [],
+  directoryOverrides = {},
+  excludeCardIds = null,
+  includeDirectory = true,
   sceneTime = '',
 } = {}) {
   const startedAt = globalThis.performance?.now?.() ?? Date.now();
-  const activeCards = (cards ?? []).filter(c => c && !['retracted', 'superseded'].includes(c.lifecycleState));
+  const excludedSet = excludeCardIds instanceof Set
+    ? excludeCardIds
+    : (Array.isArray(excludeCardIds) && excludeCardIds.length ? new Set(excludeCardIds) : null);
+  const activeCards = (cards ?? []).filter(c =>
+    c &&
+    !['retracted', 'superseded'].includes(c.lifecycleState) &&
+    (!excludedSet || !excludedSet.has(c.id))
+  );
+  const { floorSet: starredFloorSet } = resolveStarredFloors(starredFloors);
   const lexicon = dictionary ?? buildDictionary(activeCards, { aliases: settings.aliases, automatic: settings.dictionaryEnabled !== false });
 
   // Build canonical name resolver
@@ -1263,6 +1292,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
     settings,
     historyIntent,
     casualPeople,
+    starredFloorSet,
     signal,
   });
 
@@ -1313,6 +1343,29 @@ export async function recallMemoryMemo2(cards, query, settings, {
     coldUsed += u;
   }
 
+  // --- TIER 3B: COLD EVENT QUICK-REFERENCE DIRECTORY (ZERO FLOOR NUMBERS, AUTO-FOLDING AT 3,000 FLOORS!) ---
+  const directoryEnabled = includeDirectory !== false && settings.directoryInjectionEnabled !== false;
+  const directoryBudget = directoryEnabled ? Math.max(300, Number(settings.directoryBudgetUnits) || 1200) : 0;
+  let coldDirectory = { lines: [], usedUnits: 0, rowCount: 0, foldedEraCount: 0 };
+  if (directoryEnabled && warmCutoff > 0) {
+    const alreadyExpandedIds = new Set([
+      ...chosenFocus.map(x => x.id),
+      ...chosenCold.map(x => x.id),
+      ...hotIds,
+      ...warmIds,
+    ]);
+    const directoryRows = buildEventDirectory(activeCards, {
+      starredFloors,
+      overrides: directoryOverrides,
+    });
+    coldDirectory = selectColdDirectoryForRecall(directoryRows, {
+      warmCutoff,
+      excludedCardIds: alreadyExpandedIds,
+      budgetUnits: directoryBudget,
+      maxLines: 45,
+    });
+  }
+
   // --- RENDER FINAL CLEAN YAML (ZERO FLOOR NUMBERS!) ---
   const yamlText = renderRecallYaml({
     sceneTime,
@@ -1326,6 +1379,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
     epistemicGuards: chosenGuards,
     activeThreads: chosenThreads,
     coldItems: chosenCold,
+    coldDirectoryLines: coldDirectory.lines,
   });
 
   const usedUnits = estimateUnits(yamlText);
@@ -1386,6 +1440,8 @@ export async function recallMemoryMemo2(cards, query, settings, {
         facts: chosenFacts.length,
         guards: chosenGuards.length,
         cold: chosenCold.length,
+        directory: coldDirectory.rowCount,
+        directoryFoldedEras: coldDirectory.foldedEraCount,
       },
       conceptualExpansion: {
         owners: expansion.ownerAnchors,
@@ -1393,12 +1449,13 @@ export async function recallMemoryMemo2(cards, query, settings, {
         ownerConceptPairs: expansion.ownerConceptPairs.map(p => `${p.rawOwner}+${p.rawConcept}`),
       },
       budget: {
-        totalBudgetUnits: focusBudget + recentBudget + activeStateBudget + coldBudget,
+        totalBudgetUnits: focusBudget + recentBudget + activeStateBudget + coldBudget + directoryBudget,
         usedUnits,
         focusUsed,
         recentUsed,
         activeUsed,
         coldUsed,
+        directoryUsed: coldDirectory.usedUnits,
       },
       timings: {
         recallMs: elapsedMs,

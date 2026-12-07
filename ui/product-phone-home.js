@@ -97,7 +97,7 @@ export function phoneHomeHTML() {
     '<div class="memo-home-stats" data-home-stats><div><span>剧情事件</span><strong data-home-stat-events>0</strong></div><div><span>重点精记</span><strong data-home-stat-focus>0</strong></div><div><span>进行中伏笔</span><strong data-home-stat-threads>0</strong></div><div><span>关系演变</span><strong data-home-stat-rels>0</strong></div></div>'+
     '<div class="memo-home-workspace"><section class="memo-home-channels" aria-label="当前任务">'+
     channelHTML('memory','记忆整理')+
-    '<article class="memo-home-channel memo-home-focus-card" data-home-focus-card><div class="memo-home-channel-heading"><h3>重点精记</h3><span class="memo-tag" data-home-focus-model>沿用总结</span></div><p class="memo-home-channel-note">针对重大转折、关键对话或核心伏笔，调用独立强模型生成无损精记，在召回时享有最高优先级并支持置顶。</p><div class="memo-home-channel-actions"><button type="button" class="memo-primary" data-home-open-focus>打开重点精记</button><button type="button" data-home-open-timeline>故事时间线</button><button type="button" data-home-open-threads>长期伏笔</button></div></article>'+
+    '<article class="memo-home-channel memo-home-focus-card" data-home-focus-card><div class="memo-home-channel-heading"><h3>重点精记</h3><span class="memo-tag" data-home-focus-model>沿用总结</span></div><p class="memo-home-channel-note">聊天顶栏左侧点亮 ★ 标记重点楼层，一键联动常规总结与内部记忆召回生成无损精记，并同步构建大事记速查表。</p><div class="memo-home-channel-actions"><button type="button" class="memo-primary" data-home-open-focus>打开重点精记</button><button type="button" data-home-open-directory>大事记速查</button><button type="button" data-home-open-timeline>故事时间线</button><button type="button" data-home-open-threads>长期伏笔</button></div></article>'+
     channelHTML('persona','动态人设（默认关闭）')+'</section></div>'+
     '</section>';
 }

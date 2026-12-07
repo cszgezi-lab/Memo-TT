@@ -522,6 +522,7 @@ export function renderRecallYaml({
   epistemicGuards = [],
   activeThreads = [],
   coldItems = [],
+  coldDirectoryLines = [],
   externalState = '',
 } = {}) {
   const blocks = [];
@@ -685,6 +686,19 @@ export function renderRecallYaml({
     blocks.push(lines.join('\n'));
   }
 
+  if (coldDirectoryLines.length) {
+    const cleanLines = coldDirectoryLines
+      .map(line => stripProvenanceFloors(String(line ?? '')).trim())
+      .filter(Boolean);
+    if (cleanLines.length) {
+      const lines = ['远期大事速查:'];
+      for (const line of cleanLines) {
+        lines.push(`  - ${line}`);
+      }
+      blocks.push(lines.join('\n'));
+    }
+  }
+
   if (externalState) {
     blocks.push(`外部只读状态: ${stripProvenanceFloors(externalState)}`);
   }
@@ -698,6 +712,7 @@ export function renderRecallYaml({
  */
 export function renderSummaryStateSnapshot({
   recentMacros = [],
+  historicalDirectory = [],
   activeThreads = [],
   relationships = [],
   diyStates = [],
@@ -710,6 +725,13 @@ export function renderSummaryStateSnapshot({
       lines.push(`  - 时间: ${m.time || '前一批次'}`);
       const sLine = yamlField('要点', m.summary, 4, { stripFloors: false });
       if (sLine) lines.push(sLine);
+    }
+    parts.push(lines.join('\n'));
+  }
+  if (historicalDirectory.length) {
+    const lines = ['相关历史大事速查（供核对前情与跨百楼呼应，已存在旧事件无需重复建档）:'];
+    for (const row of historicalDirectory) {
+      lines.push(`  - ${String(row ?? '').trim()}`);
     }
     parts.push(lines.join('\n'));
   }

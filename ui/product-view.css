@@ -1362,8 +1362,46 @@
 #memo-product-shell .memo-focus-quotes p{margin:4px 0;font-size:13px}
 #memo-product-shell .memo-thread-row[data-thread-state="archived"]{opacity:.72}
 #memo-product-shell button[aria-busy="true"]{opacity:.7;cursor:wait}
+
+/* ===== Memo 2.1 TT 2.5 Inline Floor `★` Marker (0px height delta, virtual-scroll safe) ===== */
+#chat .memo-floor-star,.mes .memo-floor-star{display:inline-flex;align-items:center;justify-content:center;padding:0 5px;margin:0 2px 0 0;height:auto;min-height:0;min-width:24px;line-height:1;font-size:15px;border:0;border-radius:6px;background:transparent;box-shadow:none;color:inherit;opacity:.46;cursor:pointer;vertical-align:middle;flex:0 0 auto;user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity .12s ease,color .12s ease,transform .1s ease}
+#chat .memo-floor-star:hover,.mes .memo-floor-star:hover,#chat .memo-floor-star:focus-visible,.mes .memo-floor-star:focus-visible{opacity:.92;outline:none}
+#chat .memo-floor-star:active,.mes .memo-floor-star:active{transform:scale(.92)}
+#chat .memo-floor-star[data-starred="true"],.mes .memo-floor-star[data-starred="true"]{opacity:1;color:#e6b450;text-shadow:0 0 7px rgba(230,180,80,.38)}
+
+/* ===== Memo 2.1 Star Chips, Coherent Focus Launcher & Event Quick-Reference Directory ===== */
+#memo-product-shell .memo-star-badge{display:inline-block;color:#e6b450;font-weight:700;margin-right:2px}
+#memo-product-shell .memo-focus-star-box{border:1px solid color-mix(in srgb,var(--memo-accent) 36%,var(--memo-border));border-radius:10px;padding:10px 12px;margin:10px 0;background:color-mix(in srgb,var(--memo-accent) 5%,transparent)}
+#memo-product-shell .memo-focus-star-box>.memo-top{margin-bottom:6px;gap:8px;flex-wrap:wrap}
+#memo-product-shell .memo-focus-star-box [data-focus-fill-stars]{min-height:30px;padding:3px 10px;font-size:12px}
+#memo-product-shell .memo-star-chip{display:inline-flex;align-items:center;border-radius:999px;border:1px solid color-mix(in srgb,#e6b450 55%,var(--memo-border));background:color-mix(in srgb,#e6b450 14%,transparent);overflow:hidden;font-size:12px}
+#memo-product-shell .memo-star-chip[data-focused="true"]{opacity:.72;border-style:dashed}
+#memo-product-shell .memo-star-chip>button{border:0;background:none;color:inherit;min-height:26px;padding:2px 8px;font-size:12px;line-height:1.3;box-shadow:none}
+#memo-product-shell .memo-star-chip>button:last-child{padding:2px 7px 2px 4px;opacity:.75;border-left:1px solid color-mix(in srgb,var(--memo-border) 60%,transparent)}
+#memo-product-shell .memo-star-chip>button:hover{background:color-mix(in srgb,#e6b450 18%,transparent)}
+#memo-product-shell .memo-focus-quick-star{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:8px;align-items:center}
+#memo-product-shell .memo-focus-quick-star input{min-height:34px;font-size:12px}
+#memo-product-shell .memo-focus-quick-star button{min-height:34px;padding:4px 12px;font-size:12px;white-space:nowrap}
+#memo-product-shell .memo-focus-range-hint{margin:4px 0 8px;padding:6px 10px;border-radius:8px;background:color-mix(in srgb,currentColor 4%,transparent);border-left:2px solid var(--memo-accent)}
+#memo-product-shell .memo-micro-row[data-starred="true"],#memo-product-shell .memo-dir-row[data-starred="true"]{border-color:color-mix(in srgb,#e6b450 48%,var(--memo-border))}
+#memo-product-shell .memo-directory-panel{display:flex;flex-direction:column;gap:10px;min-width:0}
+#memo-product-shell .memo-directory-toolbar{display:flex;flex-direction:column;gap:8px}
+#memo-product-shell .memo-directory-list{display:flex;flex-direction:column;gap:8px;min-width:0}
+#memo-product-shell .memo-dir-row{padding:10px 12px;margin:0;display:flex;flex-direction:column;gap:6px}
+#memo-product-shell .memo-dir-row[data-pinned="true"]{border-color:var(--memo-accent);box-shadow:inset 3px 0 0 var(--memo-accent)}
+#memo-product-shell .memo-dir-head{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+#memo-product-shell .memo-dir-head small{font-size:12px;opacity:.72;margin-left:auto}
+#memo-product-shell .memo-dir-floor{display:inline-block;font-size:12px;font-weight:650;font-variant-numeric:tabular-nums;padding:2px 8px;border-radius:6px;background:color-mix(in srgb,var(--memo-accent) 16%,transparent);color:var(--memo-accent)}
+#memo-product-shell .memo-dir-summary{margin:0;font-size:13.5px;line-height:1.6;overflow-wrap:anywhere}
+#memo-product-shell .memo-dir-row>.memo-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+#memo-product-shell .memo-dir-row>.memo-actions>button{min-height:30px;padding:3px 9px;font-size:12px}
+#memo-product-shell .memo-dir-edit-box{display:flex;flex-direction:column;gap:6px;margin-top:4px}
+#memo-product-shell .memo-dir-edit-box input{width:100%;min-height:34px;font-size:13px}
+
 @media(max-width:460px){
   #memo-product-shell .memo-home-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
   #memo-product-shell .memo-api-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
   #memo-product-shell .memo-focus-grid{grid-template-columns:1fr}
+  #memo-product-shell .memo-subtabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #memo-product-shell .memo-dir-head small{margin-left:0;width:100%}
 }

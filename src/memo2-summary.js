@@ -14,6 +14,7 @@ import { sourceFloors, narrativeText, recordTitle } from './product-narrative.js
 import { foldName } from './persona-identity.js';
 import { factKey, factValue } from './product-person-profiles.js';
 import { parseModuleField } from './product-custom-modules.js';
+import { buildEventDirectory, selectDirectoryForSummarySnapshot } from './memo2-directory.js';
 
 /**
  * Pure meta/HUD/planning/thinking/variable-patch tags stripped by default when
@@ -173,36 +174,87 @@ export const MEMO2_SUMMARY_SYSTEM_PROMPT = `你是中文剧情记忆整理员。
 DIY: []
 \`\`\``;
 
-export const MEMO2_FOCUS_SYSTEM_PROMPT = `你是中文剧情重点精记整理员。用户指定了一段重要剧情区间或特定主题，请高保真提取该段内容的完整记忆档案，输出中文 YAML。
+export const MEMO2_FOCUS_SYSTEM_PROMPT = `你是中文剧情重点精记整理员。用户指定了一段剧情区间并标记了其中的重点楼层（或特定主题），系统同时附带了该区间的既有常规总结脉络与记忆库召回的关联历史档案。请结合前情脉络，高保真提取本次重点剧情的完整记忆档案，输出中文 YAML。
 
 输出区块为“重点精记”，包含以下固定字段：
 - 标题：清晰概括该重点事件。
 - 时间：事件发生的故事时间。
 - 地点：事件发生地点。
 - 参与人：[人名列表]
-- 检索线索：[6–10 个专有名词、核心物品/功法/地名与上位概念词，方便按概念或归属联想召回]
-- 完整经过：详尽、无损地还原事件起因、博弈过程、关键转折、行动细节、条件与落地结果，保留高密度细节。
-- 关键原话：摘录 2–6 句能直接体现人物立场、承诺、秘密或情感转折的原文台词（标注说话人）。
+- 检索线索：[6–10 个专有名词、核心物品/功法/技术/地名与上位概念词，方便后续按概念或归属联想召回]
+- 完整经过：以 ★ 重点楼层正文为核心，结合区间常规总结与历史记忆脉络，详尽、无损地还原事件起因、博弈过程、关键转折、行动细节、条件与落地结果，保留高密度细节。
+- 关键原话：从 ★ 重点楼层原文中摘录 2–6 句能直接体现人物立场、承诺、秘密或情感转折的台词（标注说话人）。
 - 知情：[知晓该事件的人物名单，公开事件写 [公开]]
 - 信息差：明确记录谁不知情、被隐瞒了什么或产生了什么误解（无则留空）。
-- 后续影响：该事件对人物关系、后续行动或主线格局造成的直接影响。
+- 后续影响：该事件对人物关系、既有长期伏笔或后续主线格局造成的直接影响。
 
 写作约定：
-- 忠实于所提供的正文，区分事实与推测、提议与落地。
+- 忠实于所提供的正文与关联记忆档案，区分事实与推测、提议与落地。
 - 直接输出 YAML 内容，不附带额外寒暄。`;
+
+/**
+ * Format batch source messages for Memo 2.0 routine summary, clearly highlighting
+ * any `★` starred floors so the model gives them fuller cause-effect & dialogue coverage
+ * with zero extra API calls (and anti-bloat cap if >5 floors in one batch are starred).
+ */
+export function formatMemo2BatchSourceMessages(visibleSources = [], starredFloors = []) {
+  const starByFloor = new Map();
+  const starBySourceId = new Map();
+  for (const s of Array.isArray(starredFloors) ? starredFloors : []) {
+    if (!s) continue;
+    if (Number.isInteger(s.floorIndex) && s.floorIndex >= 0) starByFloor.set(s.floorIndex, s);
+    if (typeof s.sourceId === 'string' && s.sourceId.trim()) starBySourceId.set(s.sourceId.trim(), s);
+  }
+
+  const matchedStarFloors = [];
+  const blocks = [];
+  for (const m of visibleSources ?? []) {
+    const who = m.speaker || m.name || (m.role === 'user' || m.isUser ? '玩家' : '剧情');
+    const star = starByFloor.get(m.index) ?? (m.id ? starBySourceId.get(String(m.id)) : null);
+    if (star && Number.isInteger(m.index)) matchedStarFloors.push(m.index);
+    const starBadge = star ? '｜★重点标记楼层' : '';
+    const noteLine = star?.note ? `（重点备注：${star.note}）\n` : '';
+    blocks.push(`【第${m.index}楼${starBadge}｜${who}】\n${noteLine}${m.text ?? ''}`);
+  }
+
+  let starGuidance = '';
+  if (matchedStarFloors.length > 0 && matchedStarFloors.length <= 5) {
+    starGuidance = `本批重点标记楼层：第 ${matchedStarFloors.join('、')} 楼（玩家点亮了 ★ 标记。整理小总结时，请围绕上述重点楼层保留更完整的起因、关键原话要旨、行动条件与结果）。`;
+  } else if (matchedStarFloors.length > 5) {
+    starGuidance = `本批重点标记楼层较多（共 ${matchedStarFloors.length} 楼）：请保持正常分段节奏，优先详写其中发生实质剧情转折、承诺交接或秘密揭露的核心细节。`;
+  }
+
+  return {
+    sourceText: blocks.join('\n\n---\n\n'),
+    starGuidance,
+    matchedStarFloors,
+  };
+}
 
 /**
  * Build a compact Current State Snapshot YAML (~1,200-2,500 chars) fed to the
  * routine summary model so it can close threads, evolve relationships, and
  * accurately update DIY fields even at 2,000-3,000 floors.
  */
-export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], customModules = [], dictionary = null) {
+export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], customModules = [], dictionary = null, { starredFloors = [] } = {}) {
   const sourceBlob = (sourceMessages ?? []).map(m => String(m?.text ?? '')).join('\n');
+  const batchFloors = (sourceMessages ?? []).map(m => m?.index).filter(Number.isInteger);
+  const minBatchFloor = batchFloors.length ? Math.min(...batchFloors) : Infinity;
   const mentionedPeople = new Set();
   for (const entry of dictionary?.entries ?? []) {
     if (entry.disabled || entry.kind !== '人物') continue;
     const names = [entry.name, ...(entry.aliases ?? [])].filter(n => n && n.length >= 2);
     if (names.some(n => sourceBlob.includes(n))) mentionedPeople.add(foldName(entry.name));
+  }
+  // If dictionary wasn't passed, also infer mentioned character names from existing records
+  if (!mentionedPeople.size) {
+    const knownActors = new Set([
+      ...(records.events ?? []).flatMap(e => e?.participants ?? []),
+      ...(records.relationshipChanges ?? []).flatMap(r => [r?.from ?? r?.subject, r?.to ?? r?.object]),
+    ].filter(n => typeof n === 'string' && n.trim().length >= 2));
+    for (const actor of knownActors) {
+      if (sourceBlob.includes(actor.trim())) mentionedPeople.add(foldName(actor.trim()));
+    }
   }
 
   // 1. Last 2 macro summaries (or latest 2 events fallback) as brief continuity anchors
@@ -321,8 +373,20 @@ export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], cus
     }
   }
 
+  // 5. Compact historical event quick-reference (≤ 12 relevant prior events with internal floor tags)
+  const dirCards = [
+    ...(Array.isArray(records.events) ? records.events.map(e => ({ ...e, category: 'events' })) : []),
+    ...(Array.isArray(records.summaryView) ? records.summaryView.map(s => ({ ...s, category: 'summaryView' })) : []),
+  ];
+  const directoryRows = dirCards.length ? buildEventDirectory(dirCards, { starredFloors }) : [];
+  const historicalDirectory = selectDirectoryForSummarySnapshot(directoryRows, mentionedPeople, {
+    maxFloorExclusive: minBatchFloor,
+    limit: 12,
+  });
+
   return renderSummaryStateSnapshot({
     recentMacros: macros,
+    historicalDirectory,
     activeThreads,
     relationships,
     diyStates: diyStates.slice(0, 24),
