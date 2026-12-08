@@ -78,7 +78,6 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
   const $ = s => panel.querySelector?.(s);
   const root = $('[data-view="dynamic-persona"]');
   const drafts = new Map();
-  let stamp = '';
   let scope = '';
   let profilePage = 0;
   let startDirty = false;
@@ -202,7 +201,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     const nextScope = JSON.stringify(s.core?.scope);
     if (scope !== nextScope) {
       scope = nextScope;
-      stamp = manualStamp = auditStamp = charPickerStamp = '';
+      manualStamp = auditStamp = charPickerStamp = '';
       profilesRef = null;
       startDirty = promptDirty = manualDirty = false;
       profilePage = manualPage = 0;
@@ -246,8 +245,11 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
       ? `${manual.startIndex}–${manual.endIndex} 楼 · ${statusMap[manual.status] ?? manual.status} · ${handled}/${items.length} 位角色。${manual.message ?? ''}`
       : '还没有 1对1 手动深雕队列。';
     $('[data-persona-manual-continue]').disabled = !unfinished || Boolean(d.busy) || (manual?.status === 'running' && !items.some(b => b.status === 'failed'));
+    $('[data-persona-manual-continue]').hidden = !unfinished;
     $('[data-persona-manual-pause]').disabled = manual?.status !== 'running';
+    $('[data-persona-manual-pause]').hidden = manual?.status !== 'running';
     $('[data-persona-manual-discard]').disabled = !unfinished || Boolean(d.busy);
+    $('[data-persona-manual-discard]').hidden = !unfinished;
 
     const manualPages = Math.max(1, Math.ceil(items.length / 10));
     manualPage = Math.min(manualPage, manualPages - 1);
@@ -274,13 +276,28 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     const nextAudit = `${(d.unshieldedAddrs ?? []).join('|')}#${wb?.entries ?? 0}#${wb?.pureStaticCount ?? 0}`;
     if ($('[data-persona-source-audit]')?.open && nextAudit !== auditStamp) {
       auditStamp = nextAudit;
-      $('[data-persona-source-audit-list]').innerHTML = (wb?.audit ?? []).map(e => {
+      const rows = wb?.audit ?? [];
+      const renderRow = e => {
         const label = PERSONA_SOURCE_LABELS[e.status] ?? '未确认';
         const toggle = e.shieldEligible
           ? `<label class="memo-p2-audit-toggle"><input type="checkbox" data-persona-shield-addr="${esc(e.addr)}" ${!unshielded.has(e.addr) ? 'checked' : ''}><span>屏蔽原条目</span></label>`
           : '';
         return `<div class="memo-p2-audit-row"><span><strong>${esc(e.title)}</strong> <small>${esc(e.book)}${e.owner ? ' · ' + esc(e.owner) : ''} · ${esc(label)}${e.standardYaml ? ' · 标准 YAML' : ''}</small></span>${toggle}</div>`;
-      }).join('') || '<p>请点击「扫描并直采原书 YAML（0 API）」。</p>';
+      };
+      const pureStaticRows = rows.filter(e => e.status === 'pure_static_character');
+      const ejsRows = rows.filter(e => e.status === 'ejs_or_stage');
+      const otherRows = rows.filter(e => e.status !== 'pure_static_character' && e.status !== 'ejs_or_stage');
+      const sections = [];
+      if (pureStaticRows.length) {
+        sections.push(`<details open><summary>可安全接管纯静态人物条目（${pureStaticRows.length} 条）</summary>${pureStaticRows.map(renderRow).join('')}</details>`);
+      }
+      if (ejsRows.length) {
+        sections.push(`<details><summary>已自动保护放行的 EJS / 阶段 / 系统条目（${ejsRows.length} 条）</summary>${ejsRows.map(renderRow).join('')}</details>`);
+      }
+      if (otherRows.length) {
+        sections.push(`<details><summary>其余停用 / 公共设定条目（${otherRows.length} 条）</summary>${otherRows.map(renderRow).join('')}</details>`);
+      }
+      $('[data-persona-source-audit-list]').innerHTML = sections.join('') || '<p>请点击「扫描并直采原书 YAML（0 API）」。</p>';
     }
 
     $('[data-persona-worldbook]').textContent = d.mirror?.status === 'saved'
@@ -353,7 +370,6 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
           locked: card.querySelector('[data-persona-lock]').checked,
         });
         card.querySelector('[data-persona-editor]').open = false;
-        stamp = '';
         profilesRef = null;
         paint(view());
       });

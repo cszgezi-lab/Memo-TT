@@ -615,8 +615,13 @@ export function createDynamicPersona({
           ? Math.max(0, startIndex)
           : Math.max(0, prevFloor >= 0 ? Math.max(data.startFloor, prevFloor + 1) : data.startFloor);
 
-        if (maxEnd < minStart && !force) {
-          return skip(`「${canonName}」暂无新增可读取楼层`);
+        if (maxEnd < minStart) {
+          if (!Number.isInteger(startIndex)) {
+            return skip(`「${canonName}」已演进至最新可处理楼层（第 ${maxEnd} 楼），暂无新增剧情；如需重雕历史区间请在手动深雕中指定起止楼层`);
+          }
+          if (!force) {
+            return skip(`「${canonName}」暂无新增可读取楼层`);
+          }
         }
 
         view = { ...view, status: 'running', message: `正在 1对1 深雕「${canonName}」（${minStart}–${maxEnd} 楼）…`, failureDetails: null };

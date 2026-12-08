@@ -1456,6 +1456,7 @@
 #memo-product-shell .memo-dir-edit-box input{width:100%;min-height:34px;font-size:13px}
 
 /* ===== Persona 2.0 Badges, Character Picker & Static-Shield Audit ===== */
+#memo-product-shell .memo-unified-batch-grid[data-unified-batches="persona"]{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
 #memo-product-shell .memo-p2-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #memo-product-shell .memo-p2-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;line-height:1.45;border:1px solid #a6854a55;background:#352530;color:#dfd0b4}
 #memo-product-shell .memo-p2-badge.is-locked{border-color:#d9a97899;background:#4c3040;color:#f5dfb8}

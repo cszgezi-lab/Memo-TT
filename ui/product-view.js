@@ -224,7 +224,7 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  const personaAdvanced=documentRef.createElement('details');personaAdvanced.className='memo-option-group';personaAdvanced.dataset.homePersonaAdvanced='';personaAdvanced.innerHTML='<summary>本次更新选项</summary>';
  for(const selector of ['[data-persona-manual-size]','[data-persona-manual-handoff]']){const field=$(selector)?.closest('label');if(field)personaAdvanced.append(field);}
  $('[data-persona-manual-start-run]').closest('.memo-actions').before(personaAdvanced);
- $('[data-persona-manual-pause]').hidden=true;$('[data-persona-manual-discard]').hidden=true;
+ // Dynamic visibility of manual pause/discard is owned by product-dynamic-persona.js based on queue status.
  $('[data-focus]').rows=2;personaAdvanced.hidden=true;for(const selector of ['[data-home-memory-manual]>summary','[data-home-persona-manual]>summary','[data-home-memory-manual] h4','[data-home-persona-manual] h4','[data-setting="autoSummaryEnabled"]']){const n=$(selector);if(n)n.hidden=true;}for(const selector of ['[data-action="auto-start"]','[data-action="auto-pause"]'])$(selector)?.setAttribute('hidden','');
 
  for(const selector of ['[data-persona-manual-start-run]','[data-persona-manual-continue]'])$(selector).classList.add('primary');
@@ -343,8 +343,8 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
     legend:`实色=已总结 ${covered} 楼 · 红=缺口 ${missing} 楼 · 斜纹=按设置不记录 ${skipped} 楼 · 浅=保留最近/未到 ${pending} 楼`,
   };
 }
- let personaBatchPage=0,personaBatchScope='',personaBatchItems=[],personaSelectionMode=false;
- const personaBatchSelection=new Set();
+ let personaBatchPage=0,personaBatchScope='',personaBatchItems=[];
+
  function paintSummaryModules(s){
    const box=$('[data-summary-modules]');if(!box)return;
    const fallback={eligibleEnd:null,coveredRanges:[],missingRanges:[],coveredFloors:0,missingFloors:0};
@@ -404,7 +404,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
        node.querySelector('[data-persona-batch-prev]').disabled=personaBatchPage===0;
        node.querySelector('[data-persona-batch-next]').disabled=personaBatchPage===pages-1;
        node.querySelector('[data-persona-discard-plan]').disabled=!unfinished||Boolean(d.busy);
-       node.querySelector('[data-persona-resume-batches]').disabled=Boolean(d.busy)||!unfinished;
+       node.querySelector('[data-persona-resume-batches]').hidden=!unfinished||Boolean(d.busy);node.querySelector('[data-persona-pause-batches]').hidden=!unfinished||!d.busy;node.querySelector('[data-persona-resume-batches]').disabled=Boolean(d.busy)||!unfinished;
     }
      // 减负：summary card 只显示已总结范围和缺口；详细数字和图例太啰嗦。
      if(node.querySelector?.('[data-summary-detail]'))node.querySelector('[data-summary-detail]').hidden=true;
@@ -454,10 +454,10 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
    }
      for(const kind of ['memory','persona']){
        paintPlannedBatchPreview($('[data-planned-batches="'+kind+'"]'),s,kind);
-       const grid=$('[data-unified-batches="'+kind+'"]'),rows=[...grid.querySelectorAll('[data-compact-start]')].sort((a,b)=>Number(a.dataset.compactStart)-Number(b.dataset.compactStart));
+       const grid=$('[data-unified-batches="'+kind+'"]'),rawRows=[...grid.querySelectorAll('[data-compact-start]')],rows=kind==='persona'?rawRows:rawRows.sort((a,b)=>Number(a.dataset.compactStart)-Number(b.dataset.compactStart));
        const pager=$('[data-unified-pager="'+kind+'"]'),paging=unifiedPages[kind],pages=Math.max(1,Math.ceil(rows.length/paging.size));paging.page=Math.max(1,Math.min(pages,paging.page));
        rows.forEach((row,i)=>{row.style.order=String(i);row.hidden=i<(paging.page-1)*paging.size||i>=paging.page*paging.size;const number=row.querySelector('[data-compact-number]');if(number&&kind!=='persona')number.textContent=String(i+1).padStart(2,'0');});
-       pager.querySelector('[data-unified-page]').textContent=paging.page+'/'+pages+' · '+rows.length+'批';pager.querySelector('[data-unified-prev]').disabled=paging.page===1;pager.querySelector('[data-unified-next]').disabled=paging.page===pages;
+       pager.querySelector('[data-unified-page]').textContent=paging.page+'/'+pages+' · '+rows.length+(kind==='persona'?'次':'批');pager.querySelector('[data-unified-prev]').disabled=paging.page===1;pager.querySelector('[data-unified-next]').disabled=paging.page===pages;
      }
  }
  function countOf(s,category){return s.cardCounts?.[category]??(s.cards??[]).filter(c=>!c.customModuleId&&c.category===category).length;}
@@ -584,7 +584,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
   taskMonitorView=mountTaskMonitor({panel,app,run});
   memoryRetrospectiveView=mountMemoryRetrospective({panel,app,run});
   dynamicPersonaView=mountDynamicPersona({panel,app,run,host:uiHost});
- function fill({apiOnly=false}={}){const s=readViewState(app);for(const f of $$('[data-setting]')){const key=f.getAttribute('data-setting');if(dirtyApi.has(key))continue;if(f.type==='checkbox')f.checked=Boolean(s.settings[key]);else f.value=s.settings[key]??'';}if(!apiOnly){if($('[data-input]'))$('[data-input]').value=s.draft??'';if($('[data-count]'))$('[data-count]').value=s.settings.messageCount;if($('[data-batch-size]'))$('[data-batch-size]').value=s.settings.summaryBatchSize;const select=$('[data-conversation]');if(select){select.innerHTML=s.conversations.map(c=>`<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('')||'<option value="main">配置对话</option>';select.value=s.conversationId;}}syncInherited();syncSummaryRange();syncRecallSwitches(s.settings);}
+ function fill({apiOnly=false}={}){const s=readViewState(app);for(const f of $$('[data-setting]')){const key=f.getAttribute('data-setting');if(dirtyApi.has(key)){const same=f.type==='checkbox'?f.checked===Boolean(s.settings[key]):f.value===String(s.settings[key]??'');if(same)dirtyApi.delete(key);else continue;}if(f.type==='checkbox')f.checked=Boolean(s.settings[key]);else f.value=s.settings[key]??'';}if(!apiOnly){if($('[data-input]'))$('[data-input]').value=s.draft??'';if($('[data-count]'))$('[data-count]').value=s.settings.messageCount;if($('[data-batch-size]'))$('[data-batch-size]').value=s.settings.summaryBatchSize;const select=$('[data-conversation]');if(select){select.innerHTML=s.conversations.map(c=>`<option value="${esc(c.id)}">${esc(c.title)}</option>`).join('')||'<option value="main">配置对话</option>';select.value=s.conversationId;}}syncInherited();syncSummaryRange();syncRecallSwitches(s.settings);}
  function collect(root=panel){const patch={};for(const f of root.querySelectorAll('[data-setting]')){const k=f.getAttribute('data-setting'),d=PRODUCT_SETTING_REGISTRY[k];if(['number','integer'].includes(d.type)&&f.value.trim()==='')throw new Error(`${d.label}不能为空`);patch[k]=d.type==='boolean'?f.checked:['number','integer'].includes(d.type)?Number(f.value):f.value;}return patch;}
  function apiPatch(kind,forRequest=false){const patch=Object.fromEntries(Object.entries(collect($(`[data-api-card="${kind}"]`))).filter(([key])=>PRODUCT_API_SETTING_KEYS.includes(key)&&!apiBudgetKeys[kind]?.includes(key)));if(forRequest&&kind==='knowledge'&&patch.knowledgeFollowAssistant)Object.assign(patch,apiPatch('assistant',true));if(forRequest&&['focusSummary','assistant','supplement'].includes(kind)&&patch[`${kind}FollowSummary`])Object.assign(patch,collect($('[data-api-card="summary"]')));return patch;}
  async function loadModels(kind){
