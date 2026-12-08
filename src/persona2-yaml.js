@@ -363,6 +363,36 @@ function normalizeStringList(val) {
   return [];
 }
 
+const DEFAULT_ARCHETYPE_NOTE = '仅作气韵与戏路参考，避免脸谱化套路，具体言行仍以性格底色与声口为准';
+
+export function normalizeActingArchetype(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string' && raw.trim()) {
+    const tags = raw.split(/[、，,/|]+/u).map(s => s.trim()).filter(Boolean).slice(0, 4);
+    return tags.length ? { tags, note: DEFAULT_ARCHETYPE_NOTE } : null;
+  }
+  if (Array.isArray(raw)) {
+    const tags = normalizeStringList(raw).slice(0, 4);
+    return tags.length ? { tags, note: DEFAULT_ARCHETYPE_NOTE } : null;
+  }
+  if (typeof raw === 'object') {
+    const rawTags = raw.tags ?? raw.标签 ?? raw.软标签 ?? raw.气韵标签 ?? [];
+    const tags = (Array.isArray(rawTags)
+      ? normalizeStringList(rawTags)
+      : String(rawTags ?? '').split(/[、，,/|]+/u).map(s => s.trim()).filter(Boolean)
+    ).slice(0, 4);
+    const flavor = String(raw.flavor ?? raw.气韵 ?? raw.气质落点 ?? raw.风味 ?? raw.说明白描 ?? '').trim();
+    const note = String(raw.note ?? raw.说明 ?? raw.提示 ?? '').trim() || (tags.length ? DEFAULT_ARCHETYPE_NOTE : '');
+    if (!tags.length && !flavor) return null;
+    return {
+      ...(tags.length ? { tags } : {}),
+      ...(note ? { note } : {}),
+      ...(flavor ? { flavor } : {}),
+    };
+  }
+  return null;
+}
+
 /**
  * Normalize parsed YAML into Persona 2.0 canonical document shape:
  *   { status?, character_profile, expression_guide, canon_analysis?, target_attitudes }
@@ -442,6 +472,14 @@ function parsePersona2YamlUncached(rawText) {
   if (profile) {
     if (profile.likes !== undefined) profile.likes = normalizeStringList(profile.likes);
     if (profile.dislikes !== undefined) profile.dislikes = normalizeStringList(profile.dislikes);
+    const rawArch = profile.acting_archetype ?? profile.演绎软标签 ?? profile.气韵标签 ?? doc.acting_archetype ?? doc.演绎软标签;
+    if (rawArch !== undefined) {
+      const normArch = normalizeActingArchetype(rawArch);
+      if (normArch) profile.acting_archetype = normArch;
+      else delete profile.acting_archetype;
+      delete profile.演绎软标签;
+      delete profile.气韵标签;
+    }
   }
 
   const targetList = [];
@@ -641,9 +679,15 @@ function exampleSlotTag(line) {
   return m ? foldName(m[1]) : '';
 }
 
-function mergePositiveExamples(baseList = [], patchList = [], cap = 6) {
-  const out = [...normalizeStringList(baseList)];
+function mergePositiveExamples(baseList = [], patchList = [], cap = 6, { preserveBase = false } = {}) {
+  const base = normalizeStringList(baseList);
+  const out = [...base];
   const incoming = normalizeStringList(patchList);
+  const effectiveCap = preserveBase
+    ? Math.max(cap, base.length + 2)
+    : Math.max(cap, base.length);
+  const protectedCount = preserveBase ? base.length : Math.min(1, base.length);
+
   for (const item of incoming) {
     const folded = foldName(item);
     if (out.some(existing => foldName(existing) === folded)) continue;
@@ -651,29 +695,73 @@ function mergePositiveExamples(baseList = [], patchList = [], cap = 6) {
     if (tag) {
       const idx = out.findIndex(existing => exampleSlotTag(existing) === tag);
       if (idx >= 0) {
+        // Protect author-written example slots from being shrunk or wiped by a shorter line
+        if (preserveBase && idx < protectedCount && item.length < out[idx].length * 0.85) {
+          if (out.length < effectiveCap) out.push(item);
+          continue;
+        }
         out[idx] = item;
         continue;
       }
     }
-    if (out.length < cap) {
+    if (out.length < effectiveCap) {
       out.push(item);
-    } else if (out.length >= 2) {
-      // Preserve first canon anchor slot; rotate oldest non-anchor tail slot
+    } else if (out.length > protectedCount) {
+      // Rotate only dynamic tail slots, never overwriting protected author anchor slots
       out.splice(out.length - 1, 1, item);
     }
   }
-  return out.slice(0, cap);
+  return out.slice(0, effectiveCap);
 }
 
-function mergeObjectNonDestructive(baseObj, patchObj, { skipKeys = new Set() } = {}) {
+const PROTECTED_IDENTITY_SECTIONS = new Set(['basic', 'appearance', 'background']);
+const EVOLUTION_MARKER = '；本局微调：';
+
+function mergeScalarPreservingAuthor(prevVal, nextVal, { protectedSection = false, preserveBaseline = false } = {}) {
+  const prev = typeof prevVal === 'string' ? prevVal.trim() : '';
+  const next = typeof nextVal === 'string' ? nextVal.trim() : '';
+  if (!next) return prevVal;
+  if (!prev) return nextVal;
+  if (foldName(prev) === foldName(next)) return prevVal;
+
+  // Never clobber existing author-written basic/appearance/background identity facts
+  if (protectedSection && prev.length >= 2) {
+    return prevVal;
+  }
+
+  // Strip previous dynamic addendum when comparing against the original author stem
+  const markerIdx = prev.indexOf(EVOLUTION_MARKER);
+  const originalStem = markerIdx >= 0 ? prev.slice(0, markerIdx).trim() : prev;
+  if (foldName(originalStem) === foldName(next)) return prevVal;
+
+  // Author-preservation shrink guard: if existing text is rich (>= 24 chars) and incoming is
+  // substantially shorter or would erase author detail on a rich baseline, preserve original stem verbatim
+  // and append the new nuance cleanly instead of wiping out what the author wrote!
+  const isShrink = originalStem.length >= 24 && next.length < originalStem.length * 0.72;
+  const isUnrelatedRewriteOnRichBaseline = preserveBaseline && originalStem.length >= 36 && !foldName(next).includes(foldName(originalStem.slice(0, 14)));
+  if (isShrink || isUnrelatedRewriteOnRichBaseline) {
+    if (foldName(originalStem).includes(foldName(next))) return prevVal;
+    return `${originalStem}${EVOLUTION_MARKER}${next}`;
+  }
+
+  return nextVal;
+}
+
+function mergeObjectNonDestructive(baseObj, patchObj, {
+  skipKeys = new Set(),
+  protectedSection = false,
+  preserveBaseline = false,
+  listCap = 12,
+} = {}) {
   const result = baseObj && typeof baseObj === 'object' && !Array.isArray(baseObj) ? clone(baseObj) : {};
   if (!patchObj || typeof patchObj !== 'object' || Array.isArray(patchObj)) return result;
   for (const [k, v] of Object.entries(patchObj)) {
     if (skipKeys.has(k)) continue;
     if (v === undefined || v === null || v === '') continue;
+    const childProtected = protectedSection || (preserveBaseline && PROTECTED_IDENTITY_SECTIONS.has(k));
     if (Array.isArray(v)) {
       if (!v.length) continue;
-      // Merge string lists by deduplicating while preserving existing entries
+      // Merge string lists by deduplicating while preserving ALL existing entries
       if (v.every(item => typeof item === 'string')) {
         const prev = Array.isArray(result[k]) ? result[k] : [];
         const seen = new Set(prev.map(x => foldName(String(x))));
@@ -684,14 +772,28 @@ function mergeObjectNonDestructive(baseObj, patchObj, { skipKeys = new Set() } =
           seen.add(foldName(clean));
           merged.push(clean);
         }
-        result[k] = merged.slice(0, 12);
+        result[k] = merged.slice(0, Math.max(listCap, prev.length));
       } else {
         result[k] = clone(v);
       }
       continue;
     }
     if (typeof v === 'object') {
-      result[k] = mergeObjectNonDestructive(result[k], v);
+      result[k] = mergeObjectNonDestructive(result[k], v, {
+        protectedSection: childProtected,
+        preserveBaseline,
+        listCap,
+      });
+      continue;
+    }
+    if (typeof result[k] === 'string' && typeof v === 'string') {
+      result[k] = mergeScalarPreservingAuthor(result[k], v, {
+        protectedSection: childProtected,
+        preserveBaseline,
+      });
+      continue;
+    }
+    if (childProtected && result[k] !== undefined && result[k] !== null && result[k] !== '') {
       continue;
     }
     result[k] = v;
@@ -734,6 +836,7 @@ export function mergePersonaYamlPatch(base, patch, {
   tier = 'T2',
   lockBackground = false,
   lockGlobal = false,
+  preserveBaseline = false,
 } = {}) {
   const baseDoc = base && typeof base === 'object'
     ? clone(base)
@@ -742,35 +845,69 @@ export function mergePersonaYamlPatch(base, patch, {
 
   const resolveName = buildDictionaryResolver(dictionary);
   const out = clone(baseDoc);
+  const richBase = Boolean(preserveBaseline || lockBackground);
 
   if (!lockGlobal) {
     if (patch.character_profile && typeof patch.character_profile === 'object') {
-      const skip = lockBackground ? new Set(['background']) : new Set();
-      out.character_profile = mergeObjectNonDestructive(out.character_profile, patch.character_profile, { skipKeys: skip });
+      const skip = new Set(['acting_archetype']);
+      if (lockBackground) skip.add('background');
+      out.character_profile = mergeObjectNonDestructive(out.character_profile, patch.character_profile, {
+        skipKeys: skip,
+        preserveBaseline: richBase,
+      });
+      // Evolve acting_archetype cleanly (update tags on genuine shift, never pile up contradictory tags)
+      if (patch.character_profile.acting_archetype) {
+        const incomingArch = normalizeActingArchetype(patch.character_profile.acting_archetype);
+        const prevArch = normalizeActingArchetype(out.character_profile?.acting_archetype);
+        if (incomingArch) {
+          out.character_profile.acting_archetype = {
+            ...(prevArch ?? {}),
+            ...incomingArch,
+            note: incomingArch.note || prevArch?.note || DEFAULT_ARCHETYPE_NOTE,
+          };
+        }
+      }
     }
     if (patch.expression_guide && typeof patch.expression_guide === 'object') {
       const prevExpr = out.expression_guide && typeof out.expression_guide === 'object' ? clone(out.expression_guide) : {};
-      const nextExpr = mergeObjectNonDestructive(prevExpr, patch.expression_guide, { skipKeys: new Set(['positive_examples', 'boundaries']) });
+      const nextExpr = mergeObjectNonDestructive(prevExpr, patch.expression_guide, {
+        skipKeys: new Set(['positive_examples', 'voice_examples', 'boundaries']),
+        preserveBaseline: richBase,
+      });
       if (Array.isArray(patch.expression_guide.positive_examples) && patch.expression_guide.positive_examples.length) {
         nextExpr.positive_examples = mergePositiveExamples(
           prevExpr.positive_examples,
           patch.expression_guide.positive_examples,
           tierExampleCap(tier),
+          { preserveBase: richBase },
+        );
+      }
+      if (Array.isArray(patch.expression_guide.voice_examples) && patch.expression_guide.voice_examples.length) {
+        nextExpr.voice_examples = mergePositiveExamples(
+          prevExpr.voice_examples,
+          patch.expression_guide.voice_examples,
+          tierExampleCap(tier),
+          { preserveBase: richBase },
         );
       }
       if (Array.isArray(patch.expression_guide.boundaries) && patch.expression_guide.boundaries.length) {
+        const prevBounds = normalizeStringList(prevExpr.boundaries);
+        const boundCap = Math.max(4, prevBounds.length + 2);
         const mergedBounds = mergeObjectNonDestructive(
-          { list: normalizeStringList(prevExpr.boundaries) },
+          { list: prevBounds },
           { list: normalizeStringList(patch.expression_guide.boundaries) },
+          { listCap: boundCap },
         ).list;
-        nextExpr.boundaries = mergedBounds.slice(0, 4);
+        nextExpr.boundaries = mergedBounds.slice(0, boundCap);
       }
       out.expression_guide = nextExpr;
     }
     if (patch.canon_analysis && typeof patch.canon_analysis === 'object') {
       // Allow canon_analysis for T1/T2 or any card that already has one
       if (tier !== 'T3' || (out.canon_analysis && Object.keys(out.canon_analysis).length > 0)) {
-        out.canon_analysis = mergeObjectNonDestructive(out.canon_analysis, patch.canon_analysis);
+        out.canon_analysis = mergeObjectNonDestructive(out.canon_analysis, patch.canon_analysis, {
+          preserveBaseline: richBase,
+        });
       }
     }
   }

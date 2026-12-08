@@ -84,6 +84,12 @@ export function currentPersonaProfiles(rows = []) {
   return [...selected.values()];
 }
 
+export function personaBatchKey(row, isCandidate = false) {
+  if (!row) return '';
+  if (isCandidate) return row.id ? `cand:${row.id}` : `cand:${row.name ?? ''}:${row.startIndex}:${row.endIndex}`;
+  return row.id ? `saved:${row.id}` : `saved:${row.character ?? ''}:${row.startIndex}:${row.endIndex}`;
+}
+
 function extractLlmText(response) {
   if (!response) return '';
   if (typeof response === 'string') return response;
@@ -241,17 +247,18 @@ export function createDynamicPersona({
 
   function planSummary() {
     const keepRecent = Math.max(0, Number(settings().dynamicPersonaKeepRecent ?? 2) || 0);
-    const every = Math.max(10, Number(settings().dynamicPersonaEvery ?? 40) || 40);
+    const every = Math.max(1, Math.min(200, Number(settings().dynamicPersonaEvery ?? 40) || 40));
     const eligibleEnd = Number.isInteger(lastIndex) ? Math.max(-1, lastIndex - keepRecent) : -1;
     const startFloor = Number.isSafeInteger(data.startFloor) ? data.startFloor : 1;
     const coveredThrough = Math.max(
       -1,
+      ...data.batches.filter(b => b && b.status === 'saved' && Number.isInteger(b.endIndex)).map(b => b.endIndex),
       ...data.profiles.filter(p => !p.deleted && Number.isInteger(p.through)).map(p => p.through),
       ...Object.values(data.characterProgress ?? {}).map(c => c?.lastProcessedFloor ?? -1),
     );
     const nextStart = coveredThrough >= startFloor ? coveredThrough + 1 : startFloor;
     const nextEnd = nextStart + every - 1;
-    const readyToScan = eligibleEnd >= nextStart && (eligibleEnd - nextStart + 1) >= Math.min(every, 12);
+    const readyToScan = eligibleEnd >= nextStart && (eligibleEnd - nextStart + 1) >= every;
     return {
       startFloor,
       keepRecent,
@@ -555,19 +562,36 @@ export function createDynamicPersona({
     return all;
   }
 
+  function isPlayerCharacter(name) {
+    const key = foldName(name);
+    if (!key) return false;
+    const pName = foldName(playerName());
+    if (pName && pName === key) return true;
+    if (data.castingOverrides?.[key]?.playerControlled) return true;
+    return data.profiles.some(p => !p.deleted && foldName(p.name) === key && p.casting?.playerControlled);
+  }
+
   /**
    * Core 1-on-1 Sub-Agent Deep Sculpt for ONE character (`1 Call = 1 Character`).
    */
-  async function sculptCharacter(targetName, { startIndex, endIndex, force = false } = {}) {
+  async function sculptCharacter(targetName, {
+    startIndex,
+    endIndex,
+    force = false,
+    preloadedMessages = null,
+    recordStandaloneBatch = true,
+    parentController = null,
+  } = {}) {
     if (!ready && getWorkspace()?.isCurrent()) await load({ savedOnly: false });
     check();
     const bound = currentWorkspace;
     const cleanName = String(targetName ?? '').trim();
     if (!cleanName) throw new Error('请选择要深雕的角色');
-    if (job) throw new Error('已有动态人设任务正在运行，请稍候');
+    if (job && job !== parentController) throw new Error('已有动态人设任务正在运行，请稍候');
 
-    const controller = new AbortController();
-    job = controller;
+    const ownJob = !parentController;
+    const controller = parentController ?? new AbortController();
+    if (ownJob) job = controller;
     const guard = () => {
       check(bound);
       if (controller.signal.aborted) throw canceled();
@@ -627,7 +651,9 @@ export function createDynamicPersona({
         view = { ...view, status: 'running', message: `正在 1对1 深雕「${canonName}」（${minStart}–${maxEnd} 楼）…`, failureDetails: null };
         emit();
 
-        const rawMessages = maxEnd >= minStart ? await readFloorsMerged(Math.max(0, minStart - 1), maxEnd, guard) : [];
+        const rawMessages = Array.isArray(preloadedMessages)
+          ? preloadedMessages.filter(m => m && Number.isInteger(m.index) && m.index >= Math.max(0, minStart - 1) && m.index <= maxEnd)
+          : (maxEnd >= minStart ? await readFloorsMerged(Math.max(0, minStart - 1), maxEnd, guard) : []);
         const excludedTags = String(config.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
         const maxClipChars = Math.min(28000, Math.max(8000, Math.floor((Number(config.dynamicPersonaInputUnits) || 24000) * 0.7)));
         const { clips, matchedFloors } = extractCharacterSceneClips(rawMessages, {
@@ -661,15 +687,23 @@ export function createDynamicPersona({
         const memoryContext = buildMemoryContextHint(cards(), canonName, aliases);
         const maxTokens = Number(config.dynamicPersonaOutputTokens) || 0;
         const canonLocked = profile => profile.lockBackground !== false && Boolean(profile.adoptedFromCanon || profile.bindings?.length);
+        const hasRichBaseline = Boolean(base && (base.adoptedFromCanon || base.manual || (base.text?.length ?? 0) >= 420));
+        const hasCanonAnalysis = Boolean(base?.yaml?.canon_analysis && Object.keys(base.yaml.canon_analysis).length > 0);
+        const hasActingArchetype = Boolean(base?.yaml?.character_profile?.acting_archetype?.tags?.length);
         const payload = base?.yaml
           ? buildPersonaEvolutionRequest({
               name: canonName,
               tier,
               currentYamlText: renderFullPersonaYaml(base.yaml),
+              previousThrough: base.through ?? 0,
+              batchRange: { startIndex: minStart, endIndex: maxEnd },
               sceneClips: clips,
               memoryContext,
               lockBackground: canonLocked(base),
               lockGlobal: Boolean(base.lockGlobal),
+              hasRichBaseline,
+              hasCanonAnalysis,
+              hasActingArchetype,
               customPrompt: config.dynamicPersonaPrompt ?? '',
               model: config.dynamicPersonaModel ?? '',
               maxTokens,
@@ -728,11 +762,12 @@ export function createDynamicPersona({
             };
             // An inline canon adoption is still recorded even when nothing evolved.
             const profiles = existing ? data.profiles : upsert(data.profiles, base);
-            await save({ ...data, profiles, characterProgress: nextProgress, batches: [...data.batches.slice(-49), batchRow] }, bound);
+            const nextBatches = recordStandaloneBatch ? [...data.batches.slice(-49), batchRow] : data.batches;
+            await save({ ...data, profiles, characterProgress: nextProgress, batches: nextBatches }, bound);
           });
           view = { ...view, status: 'saved', message: `「${canonName}」在 ${minStart}–${maxEnd} 楼无实质性格或态度转变，原 YAML 档案保持不动` };
           emit();
-          return { status: 'unchanged', name: canonName, through: finalThrough, message: view.message };
+          return { status: 'unchanged', name: canonName, tier, through: finalThrough, matchedFloors: matchedFloors.length, targetCount: base?.yaml?.target_attitudes?.length ?? 0, message: view.message };
         }
 
         const knownNames = [
@@ -749,6 +784,7 @@ export function createDynamicPersona({
               tier,
               lockBackground: canonLocked(base),
               lockGlobal: Boolean(base.lockGlobal),
+              preserveBaseline: hasRichBaseline,
             })
           : mergePersonaYamlPatch(null, gatedYaml, { dictionary: dictionary(), tier });
 
@@ -803,11 +839,12 @@ export function createDynamicPersona({
             targetCount: mergedYaml.target_attitudes?.length ?? 0,
             updatedAt: now(),
           };
+          const nextBatches = recordStandaloneBatch ? [...data.batches.slice(-49), batchRow] : data.batches;
           await save({
             ...data,
             profiles,
             characterProgress: nextProgress,
-            batches: [...data.batches.slice(-49), batchRow],
+            batches: nextBatches,
           }, bound);
           await dropSnapshot(bound, previousVersionId);
         });
@@ -821,7 +858,16 @@ export function createDynamicPersona({
         });
         view = { ...view, status: 'saved', message: `已完成「${canonName}」（${tier}）YAML 深度演进（依据至第 ${finalThrough} 楼）` };
         emit();
-        return { status: 'saved', name: canonName, tier, through: finalThrough, gateReport: report, message: view.message };
+        return {
+          status: 'saved',
+          name: canonName,
+          tier,
+          through: finalThrough,
+          matchedFloors: matchedFloors.length,
+          targetCount: mergedYaml.target_attitudes?.length ?? 0,
+          gateReport: report,
+          message: view.message,
+        };
       });
     } catch (error) {
       if (bound === currentWorkspace && bound?.isCurrent()) {
@@ -835,16 +881,243 @@ export function createDynamicPersona({
       }
       throw error;
     } finally {
+      if (ownJob && job === controller) job = null;
+      emit();
+    }
+  }
+
+  function resolveBatchCharacters(rawMessages, { explicitCharacters = [], roles = roleMapNow(), config = settings() } = {}) {
+    if (Array.isArray(explicitCharacters) && explicitCharacters.length) {
+      return [...new Set(explicitCharacters.map(s => String(s ?? '').trim()).filter(Boolean))];
+    }
+    const excludedTags = String(config.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+    const pool = new Map();
+    for (const r of roles.values()) {
+      if (r.weight < 3 || isPlayerCharacter(r.name)) continue;
+      pool.set(r.key, { name: r.name, key: r.key, weight: r.weight, latestFloor: r.latestFloor ?? 0 });
+    }
+    for (const p of data.profiles) {
+      if (!p || p.deleted || p.locked || isPlayerCharacter(p.name)) continue;
+      const k = foldName(p.name);
+      if (!pool.has(k)) pool.set(k, { name: p.name, key: k, weight: p.tier === 'T1' ? 5 : p.tier === 'T2' ? 4 : 3, latestFloor: p.through ?? 0 });
+    }
+    const ranked = [];
+    for (const item of pool.values()) {
+      const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === item.key);
+      if (existing?.locked) continue;
+      const { matchedFloors } = extractCharacterSceneClips(rawMessages, {
+        characterName: item.name,
+        aliases: existing?.aliases ?? [],
+        starredFloors: starredFloors(),
+        narrativeExtraction: config.narrativeExtraction ?? '',
+        autoStripRpgBlocks: config.autoStripRpgBlocks !== false,
+        excludedTags,
+        maxChars: 2400,
+      });
+      if (matchedFloors.length > 0) {
+        ranked.push({ ...item, hits: matchedFloors.length });
+      }
+    }
+    return ranked
+      .sort((a, b) => b.weight - a.weight || b.hits - a.hits || b.latestFloor - a.latestFloor)
+      .slice(0, 8)
+      .map(x => x.name);
+  }
+
+  /**
+   * Execute ONE floor-range batch (`[startIndex, endIndex]`) strictly 1-on-1 per active character,
+   * reading live `data.profiles` so every character inherits all updates from preceding floor batches!
+   */
+  async function runFloorBatch(batchSpec, {
+    bound = currentWorkspace,
+    skipCompletedInBatch = true,
+    onProgress = null,
+  } = {}) {
+    check(bound);
+    if (job) throw new Error('已有动态人设任务正在运行，请稍候');
+    const controller = new AbortController();
+    job = controller;
+    const guard = () => {
+      check(bound);
+      if (controller.signal.aborted) throw canceled();
+    };
+    const startIndex = Math.max(0, Number(batchSpec.startIndex) || 0);
+    const endIndex = Math.max(startIndex, Number(batchSpec.endIndex) || startIndex);
+    const batchId = batchSpec.id || makeId('p2-batch');
+    const priorResults = skipCompletedInBatch && Array.isArray(batchSpec.characterResults)
+      ? clone(batchSpec.characterResults)
+      : [];
+    let batchSnapshotId = batchSpec.batchSnapshotId || null;
+
+    try {
+      const config = clone(settings());
+      const wb = worldbook.getClassification?.() ?? await worldbook.read({ previous: data.profiles, dictionary: dictionary(), aliases: config.aliases });
+      guard();
+      if (!view.worldbook) view = { ...view, worldbook: buildWorldbookViewMeta(wb) };
+
+      view = { ...view, status: 'running', message: `正在读取 ${startIndex}–${endIndex} 楼正文并识别活跃角色…`, failureDetails: null };
+      emit();
+
+      const rawMessages = await readFloorsMerged(Math.max(0, startIndex - 1), endIndex, guard);
+      const targetNames = resolveBatchCharacters(rawMessages, {
+        explicitCharacters: batchSpec.characters,
+        roles: roleMapNow(),
+        config,
+      });
+
+      // Capture pre-batch rollback snapshot once before any profile in this batch mutates
+      if (!batchSnapshotId) {
+        batchSnapshotId = makeId('persona-v2-batch-snap');
+        await transact(async () => {
+          check(bound);
+          await bound.write(batchSnapshotId, {
+            kind: 'persona2-batch-snapshot',
+            batchId,
+            startIndex,
+            endIndex,
+            profiles: clone(data.profiles),
+            characterProgress: clone(data.characterProgress),
+            at: now(),
+          });
+        });
+      }
+
+      const resultByKey = new Map(priorResults.map(r => [foldName(r.name), r]));
+      if (!targetNames.length) {
+        const emptyRow = {
+          id: batchId,
+          kind: 'floor_batch',
+          startIndex,
+          endIndex,
+          status: 'saved',
+          batchSnapshotId,
+          characters: [],
+          characterResults: [],
+          updatedCount: 0,
+          unchangedCount: 0,
+          skippedCount: 0,
+          note: '本批区间无活跃常驻角色出场（0 API）',
+          updatedAt: now(),
+        };
+        await transact(async () => {
+          check(bound);
+          const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
+          await save({ ...data, batches: [...filtered, emptyRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
+        });
+        view = { ...view, status: 'saved', message: `${startIndex}–${endIndex} 楼无活跃常驻角色出场（0 API，已记录）` };
+        emit();
+        return emptyRow;
+      }
+
+      for (let i = 0; i < targetNames.length; i++) {
+        guard();
+        const charName = targetNames[i];
+        const charKey = foldName(charName);
+        const already = resultByKey.get(charKey);
+        if (skipCompletedInBatch && already && ['saved', 'unchanged', 'skipped'].includes(already.status)) {
+          continue;
+        }
+        view = {
+          ...view,
+          status: 'running',
+          message: `批次 ${startIndex}–${endIndex} 楼（${i + 1}/${targetNames.length}）：正在 1对1 深雕「${charName}」…`,
+          failureDetails: null,
+        };
+        emit();
+        try {
+          const r = await sculptCharacter(charName, {
+            startIndex,
+            endIndex,
+            force: true,
+            preloadedMessages: rawMessages,
+            recordStandaloneBatch: false,
+            parentController: controller,
+          });
+          resultByKey.set(charKey, {
+            name: r?.name ?? charName,
+            status: r?.status ?? 'saved',
+            tier: r?.tier ?? 'T2',
+            through: r?.through ?? endIndex,
+            matchedFloors: r?.matchedFloors ?? 0,
+            targetCount: r?.targetCount ?? 0,
+            message: r?.message ?? '',
+          });
+          await onProgress?.({ batchSnapshotId, characters: targetNames, characterResults: [...resultByKey.values()] });
+        } catch (error) {
+          if (error?.code === 'CANCELED') throw error;
+          resultByKey.set(charKey, {
+            name: charName,
+            status: 'failed',
+            error: failureText(error),
+          });
+          const partialResults = [...resultByKey.values()];
+          const errText = failureText(error);
+          if (onProgress) {
+            await onProgress({ batchSnapshotId, characters: targetNames, characterResults: partialResults, error: errText });
+          } else {
+            const failedRow = {
+              id: batchId,
+              kind: 'floor_batch',
+              startIndex,
+              endIndex,
+              status: 'failed',
+              batchSnapshotId,
+              characters: targetNames,
+              characterResults: partialResults,
+              updatedCount: partialResults.filter(r => r.status === 'saved').length,
+              unchangedCount: partialResults.filter(r => r.status === 'unchanged').length,
+              skippedCount: partialResults.filter(r => r.status === 'skipped').length,
+              error: errText,
+              updatedAt: now(),
+            };
+            await transact(async () => {
+              check(bound);
+              const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
+              await save({ ...data, batches: [...filtered, failedRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
+            }).catch(() => {});
+          }
+          const err = error instanceof Error ? error : new Error(String(error));
+          err._personaBatchPartial = { batchSnapshotId, characters: targetNames, characterResults: partialResults };
+          throw err;
+        }
+      }
+
+      const finalResults = [...resultByKey.values()];
+      const savedRow = {
+        id: batchId,
+        kind: 'floor_batch',
+        startIndex,
+        endIndex,
+        status: 'saved',
+        batchSnapshotId,
+        characters: targetNames,
+        characterResults: finalResults,
+        updatedCount: finalResults.filter(r => r.status === 'saved').length,
+        unchangedCount: finalResults.filter(r => r.status === 'unchanged').length,
+        skippedCount: finalResults.filter(r => r.status === 'skipped').length,
+        updatedAt: now(),
+      };
+      await transact(async () => {
+        check(bound);
+        const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
+        await save({ ...data, batches: [...filtered, savedRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
+      });
+      view = {
+        ...view,
+        status: 'saved',
+        message: `已完成 ${startIndex}–${endIndex} 楼人设批次：更新 ${savedRow.updatedCount} 人、无变化 ${savedRow.unchangedCount} 人`,
+      };
+      emit();
+      return savedRow;
+    } finally {
       if (job === controller) job = null;
       emit();
     }
   }
 
   /**
-   * Background per-character watermark runner:
-   * Scans eligible `weight >= 3` characters and runs 1 mature character per tick (`1 Call = 1 Character`).
-   * `manual: true` (explicit user command) bypasses the scheduling gates but keeps the
-   * per-character watermark, so a click never pays for a character with no new scenes.
+   * Automatic & sync floor-batch runner:
+   * Advances ONE floor batch (`dynamicPersonaEvery` floors) at a time, chaining anterior profiles forward.
    */
   async function process({ force = false, manual = false } = {}) {
     await ensureSources();
@@ -862,84 +1135,41 @@ export function createDynamicPersona({
       emit();
       return { status: 'waiting', message: view.message };
     }
-
-    const roles = roleMapNow();
-    const scanEnd = plan.eligibleEnd;
-    const candidates = [];
-    for (const r of [...roles.values()].filter(r => r.weight >= 3).sort((a, b) => b.weight - a.weight || b.latestFloor - a.latestFloor)) {
-      const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === r.key);
-      if (existing?.locked) continue;
-      const lastDone = data.characterProgress?.[r.key]?.lastProcessedFloor ?? existing?.through ?? (data.startFloor - 1);
-      const floorFrom = Math.max(data.startFloor, lastDone + 1);
-      if (floorFrom <= scanEnd) candidates.push({ r, existing, floorFrom });
-    }
-    if (!candidates.length) {
-      return { status: 'idle', message: '当前没有待演进的常驻主配角（权重 ≥ 3）' };
-    }
-    // Nothing new since the last unsuccessful scan: do not re-read the history on every reply.
-    if (gated && lastScanEnd >= 0 && scanEnd < lastScanEnd + 4) {
-      return { status: 'waiting', message: view.message };
-    }
-
-    // Read once from the earliest pending watermark (bounded), not from the chat start.
-    const scanStart = Math.max(Math.min(...candidates.map(c => c.floorFrom)), scanEnd - 400);
-    const rawMessages = await readFloorsMerged(scanStart, scanEnd, () => check(bound));
-    lastScanEnd = scanEnd;
-    const starSet = new Set((starredFloors() ?? []).map(s => (typeof s === 'number' ? s : s?.floorIndex)).filter(Number.isInteger));
-    const cfg = settings();
-    const excludedTags = String(cfg.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
-
-    // Find the highest-priority character whose interaction watermark is mature
-    let chosen = null;
-    for (const { r, existing, floorFrom } of candidates) {
-      const subMsgs = rawMessages.filter(m => m.index >= floorFrom && m.index <= scanEnd);
-      const { matchedFloors } = extractCharacterSceneClips(subMsgs, {
-        characterName: r.name,
-        aliases: existing?.aliases ?? [],
-        starredFloors: starredFloors(),
-        narrativeExtraction: cfg.narrativeExtraction ?? '',
-        autoStripRpgBlocks: cfg.autoStripRpgBlocks !== false,
-        excludedTags,
-        maxChars: 4000,
-      });
-      const hasStar = matchedFloors.some(f => starSet.has(f));
-      const threshold = existing?.yaml ? (hasStar ? 5 : 12) : 6;
-      if (force ? matchedFloors.length >= 1 : matchedFloors.length >= threshold) {
-        chosen = { name: r.name, startIndex: floorFrom, endIndex: scanEnd };
-        break;
-      }
-    }
-
-    if (!chosen) {
-      view = { ...view, status: 'waiting', message: '本阶段常驻主配角有效对手戏尚未达到深雕水位线' };
+    if (plan.eligibleEnd < plan.nextStart) {
+      view = { ...view, status: 'waiting', message: '暂无新增可处理楼层' };
       emit();
       return { status: 'waiting', message: view.message };
     }
+    if (gated && lastScanEnd >= 0 && plan.eligibleEnd < lastScanEnd + 4) {
+      return { status: 'waiting', message: view.message };
+    }
+    lastScanEnd = plan.eligibleEnd;
 
-    const result = await sculptCharacter(chosen.name, { startIndex: chosen.startIndex, endIndex: chosen.endIndex, force });
-    if (gated && ['saved', 'unchanged'].includes(result?.status)) {
-      // Another character may be mature in the same window: re-check shortly, one call at a time.
+    const batchStart = plan.nextStart;
+    const batchEnd = Math.min(plan.eligibleEnd, batchStart + plan.every - 1);
+    const savedRow = await runFloorBatch({ startIndex: batchStart, endIndex: batchEnd }, { bound });
+    if (gated && savedRow?.status === 'saved' && batchEnd < plan.eligibleEnd) {
       lastScanEnd = -1;
       clearTimeout(followTimer);
       followTimer = setTimeout(() => { followTimer = null; wake(); }, 2500);
       followTimer.unref?.();
     }
-    return result;
+    return savedRow;
   }
 
-  /** User "sync": process every character that has reached its watermark (no forced calls). */
-  async function drain({ maxCharacters = 8 } = {}) {
+  /** User "sync": advance floor batches sequentially (each batch passes latest YAML to the next). */
+  async function drain({ maxBatches = 4 } = {}) {
     let done = 0;
     let last = null;
-    for (let i = 0; i < maxCharacters; i++) {
+    for (let i = 0; i < maxBatches; i++) {
       lastScanEnd = -1;
       last = await process({ manual: true });
-      if (!['saved', 'unchanged'].includes(last?.status)) break;
+      if (last?.status !== 'saved') break;
       done++;
     }
     return done
-      ? { status: 'saved', count: done, message: `已按戏份水位线完成 ${done} 位角色的 1对1 深雕`, level: 'success' }
-      : { status: last?.status ?? 'idle', count: 0, message: last?.message ?? '本阶段暂无达到深雕水位线的角色，未调用模型', level: 'info' };
+      ? { status: 'saved', count: done, message: `已按顺序完成 ${done} 个楼层人设批次`, level: 'success' }
+      : { status: last?.status ?? 'idle', count: 0, message: last?.message ?? '当前暂无可处理的新增楼层', level: 'info' };
   }
 
   function wake({ resume = false } = {}) {
@@ -953,26 +1183,39 @@ export function createDynamicPersona({
     timer.unref?.();
   }
 
-  // Manual queue supporting character checkboxes + range (1-on-1 sequential deep sculpt)
+  // Floor-Batch Manual Planner (`startIndex..endIndex` split by `batchSize`, matching Memory batch UX!)
   async function previewManual(options = {}) {
     await ensureSources();
     check();
     lastIndex = await historyTail();
     const startIndex = Math.max(0, Number.isInteger(options.startIndex) ? options.startIndex : data.startFloor);
     const endIndex = Math.min(lastIndex, Number.isInteger(options.endIndex) ? options.endIndex : lastIndex);
-    const roles = roleMapNow();
-    // Keep explicit picks; without picks take the top resident characters (absent ones are skipped at 0 API).
-    const requestedChars = Array.isArray(options.characters) && options.characters.length
+    if (endIndex < startIndex) throw new Error('结束楼层不能小于起始楼层');
+    const batchSize = Math.max(1, Math.min(200, Number(options.batchSize ?? settings().dynamicPersonaEvery ?? 40) || 40));
+    const explicitChars = Array.isArray(options.characters) && options.characters.length
       ? [...new Set(options.characters.map(s => String(s).trim()).filter(Boolean))]
-      : [...roles.values()].filter(r => r.weight >= 3).sort((a, b) => b.weight - a.weight).slice(0, 8).map(r => r.name);
-    const items = requestedChars.map(name => ({ name, startIndex, endIndex, status: 'pending' }));
+      : [];
+    const items = [];
+    for (let s = startIndex; s <= endIndex; s += batchSize) {
+      const e = Math.min(endIndex, s + batchSize - 1);
+      items.push({
+        id: makeId('p2-plan-item'),
+        kind: 'floor_batch',
+        startIndex: s,
+        endIndex: e,
+        characters: explicitChars,
+        status: 'pending',
+        characterResults: [],
+      });
+    }
     return {
       startIndex,
       endIndex,
-      characters: requestedChars,
+      batchSize,
+      characters: explicitChars,
       items,
       handoff: options.handoff !== false,
-      previewHash: sha256([startIndex, endIndex, requestedChars]),
+      previewHash: sha256([startIndex, endIndex, batchSize, explicitChars]),
     };
   }
 
@@ -980,15 +1223,18 @@ export function createDynamicPersona({
     check();
     if (job) throw new Error('请先暂停正在运行的人设任务');
     const preview = await previewManual(options);
-    if (!preview.items.length) throw new Error('没有可选的常驻角色（请先确保角色定位达到配角及以上，或手动选择角色）');
+    if (!preview.items.length) throw new Error('没有可规划的楼层批次');
     const manualPlan = {
       id: makeId('p2-manual'),
+      kind: 'floor_batches',
       status: 'paused',
       startIndex: preview.startIndex,
       endIndex: preview.endIndex,
+      batchSize: preview.batchSize,
+      characters: preview.characters,
       handoff: preview.handoff,
       items: preview.items,
-      message: `已规划 ${preview.items.length} 位角色的 1对1 深雕队列`,
+      message: `已按每批 ${preview.batchSize} 楼规划 ${preview.items.length} 个顺序人设批次（前批结果自动传给后批）`,
     };
     await transact(() => save({ ...data, manualPlan }));
     return manualPlan;
@@ -1002,49 +1248,256 @@ export function createDynamicPersona({
     }
     await transact(() => save({ ...data, manualPlan: { ...data.manualPlan, status: 'running' } }, bound));
     let completedCount = 0;
-    let skippedCount = 0;
+
     while (data.manualPlan?.status === 'running') {
-      const nextItem = data.manualPlan.items.find(it => it.status === 'pending' || it.status === 'failed');
+      // Strictly ascending floor order so Batch k always inherits Batch k-1's evolved YAML!
+      const nextItem = [...(data.manualPlan.items ?? [])]
+        .sort((a, b) => (a.startIndex ?? 0) - (b.startIndex ?? 0))
+        .find(it => it.status === 'pending' || it.status === 'failed');
       if (!nextItem) break;
+      const matchItem = it => (nextItem.id ? it.id === nextItem.id : (it.name === nextItem.name && it.startIndex === nextItem.startIndex && it.endIndex === nextItem.endIndex));
+
       try {
-        const result = await sculptCharacter(nextItem.name, { startIndex: nextItem.startIndex, endIndex: nextItem.endIndex, force: true });
-        const skipped = result?.status === 'skipped';
-        if (skipped) skippedCount++;
-        else completedCount++;
-        await transact(() => save({
-          ...data,
-          manualPlan: {
-            ...data.manualPlan,
-            items: data.manualPlan.items.map(it => (it.name === nextItem.name
-              ? { ...it, status: skipped ? 'skipped' : 'saved', unchanged: result?.status === 'unchanged', error: skipped ? (result.message ?? null) : null }
-              : it)),
-          },
-        }, bound));
+        if (nextItem.kind === 'floor_batch' || !nextItem.name) {
+          const savedRow = await runFloorBatch(nextItem, {
+            bound,
+            skipCompletedInBatch: true,
+            onProgress: async patch => {
+              await transact(() => save({
+                ...data,
+                manualPlan: data.manualPlan ? {
+                  ...data.manualPlan,
+                  items: data.manualPlan.items.map(it => (matchItem(it) ? { ...it, ...patch } : it)),
+                } : null,
+              }, bound));
+            },
+          });
+          completedCount++;
+          await transact(() => save({
+            ...data,
+            manualPlan: data.manualPlan ? {
+              ...data.manualPlan,
+              items: data.manualPlan.items.map(it => (matchItem(it)
+                ? { ...it, status: 'saved', error: null, batchSnapshotId: savedRow.batchSnapshotId, characters: savedRow.characters, characterResults: savedRow.characterResults }
+                : it)),
+            } : null,
+          }, bound));
+        } else {
+          // Legacy v2.2.0–2.2.2 single-character item compatibility
+          const result = await sculptCharacter(nextItem.name, { startIndex: nextItem.startIndex, endIndex: nextItem.endIndex, force: true });
+          const skipped = result?.status === 'skipped';
+          completedCount++;
+          await transact(() => save({
+            ...data,
+            manualPlan: data.manualPlan ? {
+              ...data.manualPlan,
+              items: data.manualPlan.items.map(it => (matchItem(it)
+                ? { ...it, status: skipped ? 'skipped' : 'saved', unchanged: result?.status === 'unchanged', error: skipped ? (result.message ?? null) : null }
+                : it)),
+            } : null,
+          }, bound));
+        }
       } catch (error) {
         if (error?.code === 'CANCELED') {
-          await transact(() => save({ ...data, manualPlan: { ...data.manualPlan, status: 'paused' } }, bound)).catch(() => {});
+          await transact(() => save({
+            ...data,
+            manualPlan: data.manualPlan ? { ...data.manualPlan, status: 'paused' } : null,
+          }, bound)).catch(() => {});
           throw error;
         }
+        const partial = error?._personaBatchPartial ?? {};
         await transact(() => save({
           ...data,
-          manualPlan: {
+          manualPlan: data.manualPlan ? {
             ...data.manualPlan,
             status: 'failed',
-            items: data.manualPlan.items.map(it => (it.name === nextItem.name ? { ...it, status: 'failed', error: failureText(error) } : it)),
-          },
+            items: data.manualPlan.items.map(it => (matchItem(it)
+              ? { ...it, ...partial, status: 'failed', error: failureText(error) }
+              : it)),
+          } : null,
         }, bound));
         throw error;
       }
     }
+
     const allDone = data.manualPlan?.items?.every(it => ['saved', 'skipped'].includes(it.status));
-    if (allDone) {
+    if (allDone && data.manualPlan) {
+      const finishedEnd = data.manualPlan.endIndex;
+      const doHandoff = data.manualPlan.handoff;
       await transact(() => save({
         ...data,
-        ...(data.manualPlan.handoff ? { startFloor: data.manualPlan.endIndex + 1, startFloorInitialized: true } : {}),
-        manualPlan: { ...data.manualPlan, status: 'completed', message: `已完成 ${completedCount} 位角色深雕${skippedCount ? `，${skippedCount} 位无新增出场已跳过（未调用模型）` : ''}` },
+        ...(doHandoff && Number.isInteger(finishedEnd) ? { startFloor: Math.max(data.startFloor, finishedEnd + 1), startFloorInitialized: true } : {}),
+        manualPlan: null,
       }, bound));
     }
-    return { status: 'completed', count: completedCount, skipped: skippedCount, message: `已完成 ${completedCount} 位角色 YAML 深雕${skippedCount ? `，跳过 ${skippedCount} 位无新增出场的角色` : ''}` };
+    return { status: 'completed', count: completedCount, message: `已完成 ${completedCount} 个动态人设批次（前批结果已顺序传递至后批）` };
+  }
+
+  /**
+   * Unified Memory-style batch management: `delete` | `retry` | `regenerate`
+   * Works seamlessly across manualPlan items (both floor batches & legacy v2.2.2 char items) and saved data.batches!
+   */
+  function batchKeyOf(row, isCandidate = false) {
+    return personaBatchKey(row, isCandidate);
+  }
+
+  async function manageBatches(keys = [], action = 'delete') {
+    check();
+    if (job) throw new Error('请先停止正在运行的人设任务，再管理批次');
+    const bound = currentWorkspace;
+    const keySet = new Set((Array.isArray(keys) ? keys : [keys]).map(String).filter(Boolean));
+    if (!keySet.size) throw new Error('请先选择要操作的批次');
+
+    if (action === 'delete') {
+      let deletedCount = 0;
+      let rolledBack = false;
+      await transact(async () => {
+        check(bound);
+        let nextPlan = data.manualPlan ? clone(data.manualPlan) : null;
+        if (nextPlan && Array.isArray(nextPlan.items)) {
+          const before = nextPlan.items.length;
+          nextPlan.items = nextPlan.items.filter(it => !keySet.has(batchKeyOf(it, true)));
+          deletedCount += before - nextPlan.items.length;
+          if (!nextPlan.items.length) nextPlan = null;
+          else if (!nextPlan.items.some(it => ['pending', 'failed', 'running'].includes(it.status))) nextPlan = null;
+        }
+
+        const removedSaved = data.batches.filter(b => keySet.has(batchKeyOf(b, false)));
+        const keptSaved = data.batches.filter(b => !keySet.has(batchKeyOf(b, false)));
+        deletedCount += removedSaved.length;
+
+        let nextProfiles = data.profiles;
+        let nextProgress = data.characterProgress;
+        let nextStartFloor = data.startFloor;
+
+        if (removedSaved.length) {
+          const earliestRemoved = [...removedSaved].sort((a, b) => (a.startIndex ?? 0) - (b.startIndex ?? 0))[0];
+          const isTailDelete = keptSaved.every(b => (b.endIndex ?? -1) < (earliestRemoved.startIndex ?? 0));
+          if (isTailDelete && earliestRemoved.batchSnapshotId) {
+            const snap = await bound.read(earliestRemoved.batchSnapshotId, null);
+            check(bound);
+            if (snap && Array.isArray(snap.profiles)) {
+              // Preserve hand-edited manual profiles & user locks when rolling back
+              const manualNow = data.profiles.filter(p => p.manual && !p.deleted);
+              nextProfiles = [
+                ...snap.profiles.filter(p => !manualNow.some(m => m.id === p.id)),
+                ...manualNow,
+              ].map(p => applyPersonaCasting(p, data.castingOverrides));
+              nextProgress = snap.characterProgress && typeof snap.characterProgress === 'object' ? clone(snap.characterProgress) : {};
+              rolledBack = true;
+            }
+          }
+          if (Number.isInteger(earliestRemoved.startIndex) && earliestRemoved.startIndex < nextStartFloor) {
+            nextStartFloor = earliestRemoved.startIndex;
+          }
+        }
+
+        await save({
+          ...data,
+          manualPlan: nextPlan,
+          batches: keptSaved,
+          profiles: nextProfiles,
+          characterProgress: nextProgress,
+          startFloor: nextStartFloor,
+          paused: true,
+        }, bound);
+
+        for (const b of removedSaved) {
+          if (b.batchSnapshotId) await dropSnapshot(bound, b.batchSnapshotId);
+        }
+      });
+      view = {
+        ...view,
+        status: 'paused',
+        message: `已删除 ${deletedCount} 个动态人设批次${rolledBack ? '并回滚至该批前状态' : ''}；自动接续已暂停`,
+      };
+      emit();
+      return { status: 'deleted', count: deletedCount, rolledBack, message: view.message };
+    }
+
+    if (action === 'retry') {
+      const candMatches = (data.manualPlan?.items ?? []).filter(it => keySet.has(batchKeyOf(it, true)));
+      const savedMatches = data.batches.filter(b => keySet.has(batchKeyOf(b, false)));
+      if (candMatches.length && data.manualPlan) {
+        await transact(() => save({
+          ...data,
+          manualPlan: {
+            ...data.manualPlan,
+            status: 'paused',
+            items: data.manualPlan.items.map(it => (keySet.has(batchKeyOf(it, true)) ? { ...it, status: 'pending', error: null } : it)),
+          },
+        }, bound));
+        return resumeManual();
+      }
+      if (!savedMatches.length) throw new Error('未找到可重试的批次');
+      const ordered = [...savedMatches].sort((a, b) => (a.startIndex ?? 0) - (b.startIndex ?? 0));
+      for (const b of ordered) {
+        await runFloorBatch(b, { bound, skipCompletedInBatch: true });
+      }
+      return { status: 'saved', count: ordered.length, message: `已重试完成 ${ordered.length} 个人设批次` };
+    }
+
+    if (action === 'regenerate') {
+      const targets = [
+        ...(data.manualPlan?.items ?? []).filter(it => keySet.has(batchKeyOf(it, true))),
+        ...data.batches.filter(b => keySet.has(batchKeyOf(b, false))),
+      ].sort((a, b) => (a.startIndex ?? 0) - (b.startIndex ?? 0));
+      if (!targets.length) throw new Error('请选择要重新生成的批次');
+
+      // Roll back to before the earliest regenerated batch so batch 1 -> batch 2 chains cleanly!
+      const earliest = targets[0];
+      if (earliest.batchSnapshotId) {
+        const snap = await bound.read(earliest.batchSnapshotId, null);
+        check(bound);
+        if (snap && Array.isArray(snap.profiles)) {
+          await transact(async () => {
+            check(bound);
+            const manualNow = data.profiles.filter(p => p.manual && !p.deleted);
+            const restoredProfiles = [
+              ...snap.profiles.filter(p => !manualNow.some(m => m.id === p.id)),
+              ...manualNow,
+            ].map(p => applyPersonaCasting(p, data.castingOverrides));
+            await save({
+              ...data,
+              profiles: restoredProfiles,
+              characterProgress: snap.characterProgress && typeof snap.characterProgress === 'object' ? clone(snap.characterProgress) : {},
+            }, bound);
+          });
+        }
+      }
+
+      // Build sequential floor-batch queue from selected ranges
+      const uniqueRanges = [];
+      const seenRange = new Set();
+      for (const t of targets) {
+        const rk = `${t.startIndex}-${t.endIndex}`;
+        if (seenRange.has(rk)) continue;
+        seenRange.add(rk);
+        uniqueRanges.push({
+          id: makeId('p2-plan-item'),
+          kind: 'floor_batch',
+          startIndex: t.startIndex,
+          endIndex: t.endIndex,
+          characters: Array.isArray(t.characters) ? t.characters : [],
+          status: 'pending',
+          characterResults: [],
+        });
+      }
+      const regenPlan = {
+        id: makeId('p2-manual'),
+        kind: 'floor_batches',
+        status: 'paused',
+        startIndex: uniqueRanges[0].startIndex,
+        endIndex: uniqueRanges.at(-1).endIndex,
+        handoff: false,
+        items: uniqueRanges,
+        message: `按顺序重新生成 ${uniqueRanges.length} 个楼层人设批次`,
+      };
+      await transact(() => save({ ...data, manualPlan: regenPlan }, bound));
+      return resumeManual();
+    }
+
+    throw new Error(`不支持的批次操作：${action}`);
   }
 
   async function pauseManual() {
@@ -1541,6 +1994,8 @@ export function createDynamicPersona({
     inspectWorldbook,
     adoptCanonWorldbook: () => inspectWorldbook({ silent: false }),
     drain,
+    manageBatches,
+    batchKeyOf,
     setEntryShield,
     toggleGlobalLock,
     sculptCharacter,

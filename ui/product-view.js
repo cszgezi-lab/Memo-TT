@@ -1,6 +1,7 @@
 import {mountMemoryArchive} from './product-memory-archive.js';
 import { createProductApplication } from '../src/product-application.js';
 import {dynamicPersonaHTML,mountDynamicPersona} from './product-dynamic-persona.js';
+import { personaBatchKey } from '../src/dynamic-persona.js';
 import { characterJournalHTML,mountCharacterJournal } from './product-character-journal.js';
 import { frameScheduler, readViewState, reconcileMemoryList } from '../src/product-view-scheduling.js';
 import { memoryListHTML,memoryPage } from './product-management.js';
@@ -200,7 +201,7 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  for(const kind of ['memory','persona']){
   const detail=$(kind==='memory'?'[data-summary-memory-batches]':'[data-summary-persona-batches]'),grid=documentRef.createElement('div');grid.className='memo-unified-batch-grid';grid.dataset.unifiedBatches=kind;detail.querySelector('summary').after(grid);
   const rows=$(kind==='memory'?'[data-batches]':'[data-persona-batch-rows]');if(kind==='memory')rows.dataset.unifiedAll='true';grid.append(rows,$('[data-planned-batches="'+kind+'"]'));
-  if(kind==='memory')grid.before($('[data-batch-selection]'));
+  grid.before($(kind==='memory'?'[data-batch-selection]':'[data-persona-batch-selection]'));
   const pager=documentRef.createElement('div');pager.className='memo-unified-pagination';pager.dataset.unifiedPager=kind;pager.innerHTML='<label>每页 <select aria-label="每页批次数"><option>10</option><option>20</option><option selected>50</option></select></label><button type="button" data-unified-prev aria-label="上一页">‹</button><span data-unified-page role="status"></span><button type="button" data-unified-next aria-label="下一页">›</button>';grid.after(pager);
   pager.querySelector('select').addEventListener('change',e=>{unifiedPages[kind]={page:1,size:Number(e.target.value)};paintSummaryModules(readViewState(app));});
   for(const [key,delta]of [['prev',-1],['next',1]])pager.querySelector('[data-unified-'+key+']').addEventListener('click',()=>{unifiedPages[kind].page+=delta;paintSummaryModules(readViewState(app));});
@@ -222,7 +223,7 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
  $('[data-home-persona-manual]').append(personaManual);personaManual.hidden=false;
  $('[data-workflow-manual-slot="persona"]').append($('[data-home-persona-manual]'));
  const personaAdvanced=documentRef.createElement('details');personaAdvanced.className='memo-option-group';personaAdvanced.dataset.homePersonaAdvanced='';personaAdvanced.innerHTML='<summary>本次更新选项</summary>';
- for(const selector of ['[data-persona-manual-size]','[data-persona-manual-handoff]']){const field=$(selector)?.closest('label');if(field)personaAdvanced.append(field);}
+ for(const selector of ['[data-persona-manual-handoff]']){const field=$(selector)?.closest('label');if(field)personaAdvanced.append(field);}
  $('[data-persona-manual-start-run]').closest('.memo-actions').before(personaAdvanced);
  // Dynamic visibility of manual pause/discard is owned by product-dynamic-persona.js based on queue status.
  $('[data-focus]').rows=2;personaAdvanced.hidden=true;for(const selector of ['[data-home-memory-manual]>summary','[data-home-persona-manual]>summary','[data-home-memory-manual] h4','[data-home-persona-manual] h4','[data-setting="autoSummaryEnabled"]']){const n=$(selector);if(n)n.hidden=true;}for(const selector of ['[data-action="auto-start"]','[data-action="auto-pause"]'])$(selector)?.setAttribute('hidden','');
@@ -316,7 +317,7 @@ export function initProductShell({documentRef=globalThis.document,host=globalThi
     </div>
     ${kind==='persona'?'<p class="memo-summary-settings memo-help" data-persona-task-status role="status" aria-live="polite"></p>':''}
     ${kind==='memory'?`<details class="memo-summary-settings" data-summary-memory-batches><summary>总结批次 <small data-summary-batch-count></small></summary><div data-planned-batches="memory"></div>${batchManagementHTML()}</details>`:''}
-    ${kind==='persona'?`<details class="memo-summary-settings" data-summary-persona-batches><summary>深雕记录 <small data-persona-batch-count></small></summary><div data-planned-batches="persona"></div><p class="memo-help" data-persona-batch-hint>每格对应 1 次单角色请求，点开看详情；撤销某次结果请在该角色档案上点「恢复上一版」。</p><div data-persona-batch-rows></div><div class="memo-batch-pagination" data-persona-batch-pagination><button type="button" data-persona-batch-prev>上一页</button><span data-persona-batch-page></span><button type="button" data-persona-batch-next>下一页</button></div></details>`:''}
+    ${kind==='persona'?`<details class="memo-summary-settings" data-summary-persona-batches><summary>人设批次 <small data-persona-batch-count></small></summary><div data-planned-batches="persona"></div><div class="memo-batch-selection" data-persona-batch-selection><div class="memo-batch-selection-top"><button type="button" data-persona-select-toggle aria-pressed="false" aria-expanded="false">多选批次</button><button type="button" data-persona-clear-queue hidden>清空待执行队列</button><div class="memo-batch-selection-header" data-persona-selection-header hidden><strong data-persona-selected-count role="status" aria-live="polite"></strong><button type="button" data-persona-select-page>全选本页</button><button type="button" data-persona-clear-selection>清空</button></div></div><div class="memo-batch-selection-toolbar" data-persona-selection-toolbar role="group" aria-label="所选人设批次操作" hidden><div class="memo-batch-selection-actions"><button type="button" class="memo-primary" data-persona-bulk="regenerate">按顺序重生</button><button type="button" data-persona-bulk="retry">重试所选</button><button type="button" data-persona-bulk="delete">删除所选</button></div></div></div><p class="memo-help" data-persona-batch-hint>每批按楼层顺序推进，前批演进的动态人设自动传递给后批；点开批次可看各角色明细，或直接重试、重生、删除。</p><div data-persona-batch-rows></div><div class="memo-batch-pagination" data-persona-batch-pagination><button type="button" data-persona-batch-prev>上一页</button><span data-persona-batch-page></span><button type="button" data-persona-batch-next>下一页</button></div></details>`:''}
     <p class="memo-help" data-summary-legend></p>
   </section>`;}).join('');
 }
@@ -343,7 +344,30 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
     legend:`实色=已总结 ${covered} 楼 · 红=缺口 ${missing} 楼 · 斜纹=按设置不记录 ${skipped} 楼 · 浅=保留最近/未到 ${pending} 楼`,
   };
 }
- let personaBatchPage=0,personaBatchScope='',personaBatchItems=[];
+ let personaBatchPage=0,personaBatchScope='',personaBatchItems=[],personaBatchRenderStamp='',personaSelecting=false;const personaSelected=new Set();
+ function refreshPersonaSelection(s=readViewState(app)){
+   const d=s?.dynamicPersona??{},busy=Boolean(d.busy),unfinished=['running','paused','failed'].includes(d.manualPlan?.status);
+   const validKeys=new Set(personaBatchItems.map(b=>b.selectionKey));
+   for(const k of [...personaSelected])if(!validKeys.has(k))personaSelected.delete(k);
+   const selectedRows=personaBatchItems.filter(b=>personaSelected.has(b.selectionKey));
+   const rowsBox=$('[data-persona-batch-rows]');if(rowsBox)rowsBox.dataset.selecting=String(personaSelecting);
+   const toggle=$('[data-persona-select-toggle]');
+   if(toggle){toggle.textContent=personaSelecting?'退出多选':'多选批次';toggle.setAttribute('aria-pressed',String(personaSelecting));toggle.setAttribute('aria-expanded',String(personaSelecting));toggle.disabled=!personaBatchItems.length;}
+   const clearQueueBtn=$('[data-persona-clear-queue]');
+   if(clearQueueBtn){clearQueueBtn.hidden=!unfinished;clearQueueBtn.disabled=busy;}
+   if($('[data-persona-selection-header]'))$('[data-persona-selection-header]').hidden=!personaSelecting;
+   if($('[data-persona-selection-toolbar]'))$('[data-persona-selection-toolbar]').hidden=!personaSelecting||!selectedRows.length;
+   if($('[data-persona-selected-count]'))$('[data-persona-selected-count]').textContent=`已选 ${selectedRows.length} 批`;
+   if($('[data-persona-clear-selection]'))$('[data-persona-clear-selection]').disabled=!selectedRows.length;
+   const retryBtn=$('[data-persona-bulk="retry"]');
+   if(retryBtn){const hasRetryable=selectedRows.some(b=>['failed','pending','queued','interrupted'].includes(b.status)||b.candidate);retryBtn.hidden=!hasRetryable;retryBtn.disabled=busy||!selectedRows.length;}
+   const regenBtn=$('[data-persona-bulk="regenerate"]');
+   if(regenBtn)regenBtn.disabled=busy||!selectedRows.length;
+   const delBtn=$('[data-persona-bulk="delete"]');
+   if(delBtn){delBtn.textContent=`删除所选 ${selectedRows.length} 批`;delBtn.disabled=busy||!selectedRows.length;}
+   for(const label of $$('[data-persona-check]'))label.hidden=!personaSelecting;
+   for(const input of $$('[data-select-persona-batch]'))input.checked=personaSelected.has(input.dataset.selectPersonaBatch);
+ }
 
  function paintSummaryModules(s){
    const box=$('[data-summary-modules]');if(!box)return;
@@ -375,36 +399,75 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
      if(node.querySelector?.('[data-summary-covered]'))node.querySelector('[data-summary-covered]').textContent=text.covered;
      if(node.querySelector?.('[data-summary-next]'))node.querySelector('[data-summary-next]').textContent=text.next;
     if(row.kind==='persona'){
-      const d=s.dynamicPersona??{},scope=JSON.stringify(s.core?.scope);if(scope!==personaBatchScope){personaBatchScope=scope;personaBatchPage=0;}
-       const manual=d.manualPlan,unfinished=['running','paused','failed'].includes(manual?.status),queue=unfinished?(manual.items??[]):[];
-       const done=queue.filter(b=>['saved','skipped'].includes(b.status)).length;
-       const profiles=(d.profiles??[]).filter(p=>!p.deleted),evolved=profiles.filter(p=>p.evolvedAt||p.manual).length;
-       const receipts=(d.batches??[]).filter(b=>b&&b.status!=='deleted').slice().sort((a,b)=>(b.updatedAt??0)-(a.updatedAt??0)||(b.endIndex??0)-(a.endIndex??0));
-       const latest=receipts[0],percent=unfinished?Math.round(done/Math.max(1,queue.length)*100):null;
-       if(progress){progress.value=percent??0;progress.setAttribute('aria-label',unfinished?'1对1 深雕队列进度':'动态人设档案');}
-       if(pie)pie.style.background=summaryPieGradient(unfinished?{covered:done,pending:queue.length-done}:{covered:evolved,pending:Math.max(0,profiles.length-evolved)});
-       node.querySelector('[data-summary-percent]').textContent=percent===null?'—':percent+'%';
-       node.querySelector('[data-summary-covered]').textContent='角色 YAML '+profiles.length+' 份（剧情演进 '+evolved+' 份）'+(latest?' · 最近：'+(latest.character??'角色')+' '+latest.startIndex+'–'+latest.endIndex+' 楼'+(latest.unchanged?'（无变化）':''):'');
-       node.querySelector('[data-summary-next]').textContent=unfinished?'1对1 深雕队列 '+done+'/'+queue.length+' 位角色'+(manual.status==='paused'?' · 已暂停':manual.status==='failed'?' · 有未完成角色，可继续':''):'每 '+(settings.dynamicPersonaEvery??40)+' 楼巡检；只为对手戏达到水位线的角色各发 1 次请求';
-       const items=[...queue.map(b=>({...b,candidate:true})),...receipts].map(b=>({...b,selectionKey:JSON.stringify(b.candidate?[manual.id,b.name??'',b.startIndex,b.endIndex]:['formal',b.id??'',b.startIndex,b.endIndex]),selectable:false}));
-       personaBatchItems=items;
-       const pages=Math.max(1,Math.ceil(items.length/50));personaBatchPage=Math.min(personaBatchPage,pages-1);
-       node.querySelector('[data-persona-batch-count]').textContent=receipts.length+' 次'+(d.busy?' · 处理中':unfinished?' · 队列未完成':'');
-       const detail=node.querySelector('[data-summary-persona-batches]');
-       if(detail.open){
-         const opened=new Set([...node.querySelectorAll('[data-persona-compact][open]')].map(n=>n.dataset.personaCompact));
-         const label=b=>b.candidate?(({saved:b.unchanged?'无变化':'已更新',skipped:'无新增出场，已跳过（未调用模型）',failed:'未完成',running:'处理中'})[b.status]??'排队中'):(b.unchanged?'无实质变化，档案未改动':'已更新 YAML');
-         const dot=b=>b.candidate?(b.status==='failed'?'failed':b.status==='saved'?'saved':'candidate'):(b.unchanged?'unchanged':'saved');
-         node.querySelector('[data-persona-batch-rows]').innerHTML=items.slice(personaBatchPage*50,personaBatchPage*50+50).map(b=>{const who=String(b.character??b.name??'角色');return '<details class="memo-compact-batch memo-persona-batch-row" data-compact-start="'+b.startIndex+'" data-persona-compact="'+esc(b.selectionKey)+'" '+(opened.has(b.selectionKey)?'open':'')+'><summary aria-label="'+esc(who)+' · '+b.startIndex+'–'+b.endIndex+' 楼 · '+esc(label(b))+'"><span data-compact-number>'+esc(who.slice(0,4))+'</span><span class="memo-compact-dot" data-state="'+dot(b)+'"></span></summary><div class="memo-compact-detail"><b>'+esc(who)+' · '+b.startIndex+'–'+b.endIndex+' 楼</b><p>'+esc(label(b))+(b.tier?' · '+esc(b.tier):'')+(b.matchedFloorsCount?' · 出场 '+b.matchedFloorsCount+' 楼':'')+(b.targetCount?' · 对象态度 '+b.targetCount+' 条':'')+(b.candidate?' · 队列':'')+'</p>'+(b.error&&b.status==='failed'?'<p class="memo-help">'+esc(b.error)+'</p>':'')+'</div></details>';}).join('');
-       }
-       node.querySelector('[data-persona-batch-hint]').hidden=!items.length;
-       node.querySelector('[data-persona-batch-page]').textContent=(personaBatchPage+1)+' / '+pages+' 页';
-       node.querySelector('[data-persona-plan-actions]').hidden=!unfinished;
-       node.querySelector('[data-persona-batch-pagination]').hidden=pages<=1;
-       node.querySelector('[data-persona-batch-prev]').disabled=personaBatchPage===0;
-       node.querySelector('[data-persona-batch-next]').disabled=personaBatchPage===pages-1;
-       node.querySelector('[data-persona-discard-plan]').disabled=!unfinished||Boolean(d.busy);
-       node.querySelector('[data-persona-resume-batches]').hidden=!unfinished||Boolean(d.busy);node.querySelector('[data-persona-pause-batches]').hidden=!unfinished||!d.busy;node.querySelector('[data-persona-resume-batches]').disabled=Boolean(d.busy)||!unfinished;
+      const d=s.dynamicPersona??{},scope=JSON.stringify(s.core?.scope);if(scope!==personaBatchScope){personaBatchScope=scope;personaBatchPage=0;personaBatchRenderStamp='';personaSelecting=false;personaSelected.clear();}
+      const manual=d.manualPlan,unfinished=['running','paused','failed'].includes(manual?.status),rawQueue=unfinished?(manual.items??[]):[];
+      const isFloorPlan=manual?.kind==='floor_batches'||rawQueue.every(b=>b.kind==='floor_batch'||!b.name);
+      const done=rawQueue.filter(b=>['saved','skipped'].includes(b.status)).length;
+      const profiles=(d.profiles??[]).filter(p=>!p.deleted),evolved=profiles.filter(p=>p.evolvedAt||p.manual).length;
+      const receipts=(d.batches??[]).filter(b=>b&&b.status!=='deleted').slice().sort((a,b)=>(a.startIndex??0)-(b.startIndex??0)||(a.endIndex??0)-(b.endIndex??0));
+      const savedRangeKeys=new Set(receipts.filter(b=>b.kind==='floor_batch').map(b=>b.startIndex+'-'+b.endIndex));
+      const pendingQueue=rawQueue.filter(b=>!(b.kind==='floor_batch'&&b.status==='saved'&&savedRangeKeys.has(b.startIndex+'-'+b.endIndex)));
+      const latest=receipts.at(-1),percent=unfinished?Math.round(done/Math.max(1,rawQueue.length)*100):null;
+      if(progress){progress.value=percent??0;progress.setAttribute('aria-label',unfinished?'人设分批更新进度':'动态人设档案');}
+      if(pie)pie.style.background=summaryPieGradient(unfinished?{covered:done,pending:rawQueue.length-done}:{covered:evolved,pending:Math.max(0,profiles.length-evolved)});
+      node.querySelector('[data-summary-percent]').textContent=percent===null?'—':percent+'%';
+      node.querySelector('[data-summary-covered]').textContent='角色 YAML '+profiles.length+' 份（剧情演进 '+evolved+' 份）'+(latest?' · 最近：'+(latest.kind==='floor_batch'?latest.startIndex+'–'+latest.endIndex+' 楼':(latest.character??'角色')+' '+latest.startIndex+'–'+latest.endIndex+' 楼'):'');
+      node.querySelector('[data-summary-next]').textContent=unfinished?(isFloorPlan?'顺序批次 '+done+'/'+rawQueue.length+' 批':'旧深雕队列 '+done+'/'+rawQueue.length+' 项')+(manual.status==='paused'?' · 已暂停':manual.status==='failed'?' · 有未完成批次，可重试或删除':''):'每 '+(settings.dynamicPersonaEvery??40)+' 楼一批顺序推进（前批演进自动传给后批）';
+      const items=[
+        ...receipts.map(b=>({...b,candidate:false,selectionKey:personaBatchKey(b,false)})),
+        ...pendingQueue.map(b=>({...b,candidate:true,selectionKey:personaBatchKey(b,true)})),
+      ].sort((a,b)=>(a.startIndex??0)-(b.startIndex??0)||(a.endIndex??0)-(b.endIndex??0));
+      personaBatchItems=items;
+      const failCount=items.filter(b=>['failed','interrupted'].includes(b.status)).length;
+      node.querySelector('[data-persona-batch-count]').textContent=items.length+' 批'+(d.busy?' · 处理中':failCount?' · '+failCount+' 批未完成':unfinished?' · 队列待继续':'');
+      const detail=node.querySelector('[data-summary-persona-batches]');
+      if(detail.open){
+        const nextStamp=JSON.stringify([items.map(b=>[b.selectionKey,b.status,b.startIndex,b.endIndex,b.error,b.updatedAt,b.characterResults?.length,b.updatedCount,b.unchangedCount]),Boolean(d.busy)]);
+        if(nextStamp!==personaBatchRenderStamp){
+          personaBatchRenderStamp=nextStamp;
+          const opened=new Set([...node.querySelectorAll('[data-persona-compact][open]')].map(n=>n.dataset.personaCompact));
+          const stateText=b=>{
+            if(b.status==='failed')return '失败，可重试';
+            if(b.status==='running')return '处理中';
+            if(b.status==='pending'||b.status==='queued')return '待按序处理';
+            if(b.status==='skipped')return '无新增出场，已跳过（0 API）';
+            if(b.kind==='floor_batch'||(!b.character&&!b.name)){
+              const u=b.updatedCount??(b.characterResults??[]).filter(r=>r.status==='saved').length;
+              const uc=b.unchangedCount??(b.characterResults??[]).filter(r=>r.status==='unchanged').length;
+              if(!u&&!uc)return b.note||'本批无活跃常驻角色（0 API）';
+              return '已保存 · 更新 '+u+' 人'+(uc?' / 无变化 '+uc+' 人':'');
+            }
+            return b.unchanged?'无实质变化，档案未改动':'已更新 YAML';
+          };
+          const dotState=b=>b.status==='failed'?'failed':b.status==='saved'?'saved':'candidate';
+          const busyDisable=d.busy?' disabled':'';
+          const rowsEl=node.querySelector('[data-persona-batch-rows]');
+          rowsEl.innerHTML=items.map((b,idx)=>{
+            const num=String(idx+1).padStart(2,'0');
+            const isLegacyChar=Boolean(b.kind!=='floor_batch'&&(b.character||b.name));
+            const rangeText=Number.isInteger(b.startIndex)?b.startIndex+'–'+b.endIndex+' 楼':'楼层未知';
+            const shortRange=isLegacyChar?String(b.character??b.name).slice(0,4)+'·'+b.startIndex+'–'+b.endIndex:rangeText;
+            const detailHeading=isLegacyChar?(b.character??b.name)+' · '+rangeText:'第 '+num+' 批 · '+rangeText;
+            const charResults=Array.isArray(b.characterResults)?b.characterResults:[];
+            const charListHtml=charResults.length
+              ? '<div class="memo-p2-batch-chars">'+charResults.map(r=>'<span>· '+esc(r.name)+'：'+(r.status==='saved'?'已更新 YAML':r.status==='unchanged'?'无实质变化':r.status==='skipped'?'未出场跳过':r.status==='failed'?'失败（'+esc(r.error||'可重试')+'）':esc(r.status))+(r.targetCount?' · 对象态度 '+r.targetCount+' 条':'')+'</span>').join('')+'</div>'
+              : '';
+            const canRetry=b.candidate||['failed','pending','queued','interrupted'].includes(b.status);
+            return '<details class="memo-card memo-batch-row" data-compact-start="'+(b.startIndex??0)+'" data-persona-compact="'+esc(b.selectionKey)+'" '+(opened.has(b.selectionKey)?'open':'')+'><summary aria-label="第 '+num+' 批 · '+esc(shortRange)+' · '+esc(stateText(b))+'"><label class="memo-batch-check" data-persona-check '+(personaSelecting?'':'hidden')+'><input type="checkbox" data-select-persona-batch="'+esc(b.selectionKey)+'" aria-label="选择第 '+num+' 批，'+esc(shortRange)+'" '+(personaSelected.has(b.selectionKey)?'checked':'')+'></label><span class="memo-batch-title" data-compact-number>'+num+'</span><span class="memo-batch-status" data-state="'+dotState(b)+'">'+esc(stateText(b))+'</span><small class="memo-batch-range">'+esc(shortRange)+'</small></summary><div class="memo-compact-detail"><b class="memo-compact-range">'+esc(detailHeading)+'</b><p class="memo-help">'+esc(stateText(b))+(b.candidate?' · 待执行队列':'')+'</p>'+(b.error&&b.status==='failed'?'<p class="memo-batch-error">'+esc(b.error)+'</p>':'')+charListHtml+'<div class="memo-actions memo-batch-direct-actions">'+(canRetry?'<button type="button" data-persona-row-action="retry" data-persona-row-key="'+esc(b.selectionKey)+'"'+busyDisable+'>重试本批</button>':'')+'<button type="button" data-persona-row-action="regenerate" data-persona-row-key="'+esc(b.selectionKey)+'"'+busyDisable+'>重新生成</button><button type="button" data-persona-row-action="delete" data-persona-row-key="'+esc(b.selectionKey)+'"'+busyDisable+'>删除本批</button></div></div></details>';
+          }).join('')||'<p class="memo-help">还没有动态人设批次。点击「同步」或「手动更新」即可按楼层分批演进。</p>';
+          for(const label of rowsEl.querySelectorAll('[data-persona-check]'))label.addEventListener('click',e=>e.stopPropagation());
+          for(const input of rowsEl.querySelectorAll('[data-select-persona-batch]')){
+            input.addEventListener('click',e=>e.stopPropagation());
+            input.addEventListener('change',()=>{input.checked?personaSelected.add(input.dataset.selectPersonaBatch):personaSelected.delete(input.dataset.selectPersonaBatch);refreshPersonaSelection(readViewState(app));});
+          }
+        }
+      }else{personaBatchRenderStamp='';}
+      refreshPersonaSelection(s);
+      node.querySelector('[data-persona-batch-hint]').hidden=!items.length;
+      node.querySelector('[data-persona-plan-actions]').hidden=!unfinished;
+      node.querySelector('[data-persona-batch-pagination]').hidden=true;
+      node.querySelector('[data-persona-discard-plan]').disabled=!unfinished||Boolean(d.busy);
+      node.querySelector('[data-persona-resume-batches]').hidden=!unfinished||Boolean(d.busy);node.querySelector('[data-persona-pause-batches]').hidden=!unfinished||!d.busy;node.querySelector('[data-persona-resume-batches]').disabled=Boolean(d.busy)||!unfinished;
     }
      // 减负：summary card 只显示已总结范围和缺口；详细数字和图例太啰嗦。
      if(node.querySelector?.('[data-summary-detail]'))node.querySelector('[data-summary-detail]').hidden=true;
@@ -434,15 +497,15 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
        const blocked=s.enabled===false?'插件已暂停':s.foregroundBusy?'等待当前聊天回复／注入结束':null;
        const label=stopping?'正在停止':running?'正在处理':retrying?'等待自动重试':unfinished?(manual.status==='paused'?'已暂停':manual.status==='failed'?'未完成':'已排队'):current||d.status==='failed'?'未完成':d.status==='saved'?'已保存':d.paused?'自动已暂停':settings.dynamicPersonaEnabled?'自动等待':'自动未开启';
        const status=node.querySelector('[data-persona-task-status]');
-       const progress=unfinished?`队列已处理 ${manual.items.filter(b=>['saved','skipped'].includes(b.status)).length}/${manual.items.length} 位角色；已完成角色即时生效。`:'';
+       const progress=unfinished?`队列已处理 ${manual.items.filter(b=>['saved','skipped'].includes(b.status)).length}/${manual.items.length} ${manual.kind==='floor_batches'?'批':'项'}；前批演进自动传递给后批。`:'';
        const failureCode=current?.errorCode??d.failureDetails?.code;
        const reason=failureText({code:failureCode,details:{...d.failureDetails,modelRole:'dynamicPersona'},message:current?.message??d.message});
        const detail=retrying?`${reason} 将在 ${new Date(current.retryAt).toLocaleTimeString()} 自动重试（${Math.min(current.attempts??1,3)}/3）。`:current?.status==='failed'||d.status==='failed'?`${reason} 处理后可继续未完成批次。`:running||d.status==='saved'?d.message:'';
        const queued=unfinished&&manual.status==='running'||settings.dynamicPersonaEnabled&&!d.paused;
        status.textContent=`${running?'':`${label}${range}。`}${blocked?`${blocked}${queued?'；恢复后自动接续':''}。`:''}${s.requestQueueNotice?.startsWith('动态人设：')&&running?`${s.requestQueueNotice}。`:''}${detail??''}${progress}`;
        node.querySelector('[data-summary-state]').textContent=label;
-       nextButton.disabled=Boolean(d.busy);nextButton.title=unfinished?'继续未完成的 1对1 深雕队列':'只处理对手戏已达到水位线的角色；没有新出场的角色不调用模型';
-        nextButton.textContent=stopping?'等待当前请求退出…':running?'正在深雕…':unfinished?(retrying?'重试未完成角色':'继续队列'):'同步达标角色';
+       nextButton.disabled=Boolean(d.busy);nextButton.title=unfinished?'按楼层顺序继续未完成的人设批次':'按每批楼数顺序演进动态人设（单批内仅对活跃常驻非玩家角色 1对1 深雕）';
+        nextButton.textContent=stopping?'等待当前请求退出…':running?'正在分批深雕…':unfinished?(retrying?'重试未完成批次':'继续未完成批次'):'同步下一批';
        pause.hidden=!d.busy&&!(unfinished&&manual.status==='running')&&!retrying;
        pause.disabled=stopping;pause.textContent='暂停任务';
        const resume=node.querySelector('[data-persona-resume-auto]');
@@ -454,10 +517,10 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
    }
      for(const kind of ['memory','persona']){
        paintPlannedBatchPreview($('[data-planned-batches="'+kind+'"]'),s,kind);
-       const grid=$('[data-unified-batches="'+kind+'"]'),rawRows=[...grid.querySelectorAll('[data-compact-start]')],rows=kind==='persona'?rawRows:rawRows.sort((a,b)=>Number(a.dataset.compactStart)-Number(b.dataset.compactStart));
+       const grid=$('[data-unified-batches="'+kind+'"]'),rows=[...grid.querySelectorAll('[data-compact-start]')].sort((a,b)=>Number(a.dataset.compactStart)-Number(b.dataset.compactStart));
        const pager=$('[data-unified-pager="'+kind+'"]'),paging=unifiedPages[kind],pages=Math.max(1,Math.ceil(rows.length/paging.size));paging.page=Math.max(1,Math.min(pages,paging.page));
-       rows.forEach((row,i)=>{row.style.order=String(i);row.hidden=i<(paging.page-1)*paging.size||i>=paging.page*paging.size;const number=row.querySelector('[data-compact-number]');if(number&&kind!=='persona')number.textContent=String(i+1).padStart(2,'0');});
-       pager.querySelector('[data-unified-page]').textContent=paging.page+'/'+pages+' · '+rows.length+(kind==='persona'?'次':'批');pager.querySelector('[data-unified-prev]').disabled=paging.page===1;pager.querySelector('[data-unified-next]').disabled=paging.page===pages;
+       rows.forEach((row,i)=>{row.style.order=String(i);row.hidden=i<(paging.page-1)*paging.size||i>=paging.page*paging.size;const number=row.querySelector('[data-compact-number]');if(number)number.textContent=String(i+1).padStart(2,'0');});
+       pager.querySelector('[data-unified-page]').textContent=paging.page+'/'+pages+' · '+rows.length+'批';pager.querySelector('[data-unified-prev]').disabled=paging.page===1;pager.querySelector('[data-unified-next]').disabled=paging.page===pages;
      }
  }
  function countOf(s,category){return s.cardCounts?.[category]??(s.cards??[]).filter(c=>!c.customModuleId&&c.category===category).length;}
@@ -708,8 +771,60 @@ const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'
  $('[data-persona-discard-plan]')?.addEventListener('click',e=>void run(async()=>{const scope=JSON.stringify(readViewState(app).core?.scope),plan=readViewState(app).dynamicPersona?.manualPlan;if(!plan||!['running','paused','failed'].includes(plan.status))throw new Error('没有待清空的深雕队列');if(!await uiHost.confirm?.('清空 1对1 深雕队列？已完成角色的 YAML 档案保留。'))return;if(readViewState(app).dynamicPersona?.busy)await app.pauseDynamicPersonaManual();for(let i=0;i<100&&readViewState(app).dynamicPersona?.busy;i++)await new Promise(resolve=>setTimeout(resolve,100));checkPersonaBatchScope(scope);if(readViewState(app).dynamicPersona?.manualPlan?.id!==plan.id)throw new Error('人设计划已变化，请重新查看');if(readViewState(app).dynamicPersona?.busy)throw new Error('当前请求尚未退出，已暂停；稍后可直接放弃计划');await app.discardDynamicPersonaManual({planId:plan.id});},{name:'dynamic-persona',button:e.currentTarget}));
  $('[data-persona-resume-auto]')?.addEventListener('click',e=>run(()=>app.setFeature('persona',true),{name:'dynamic-persona',button:e.currentTarget}));
  $('[data-summary-persona-batches]')?.addEventListener('toggle',()=>paintSummaryModules(readViewState(app)));
- for(const detail of $$('[data-summary-memory-batches],[data-summary-persona-batches]'))detail.addEventListener('toggle',()=>{if(detail.open)painting.flush();});
+ for(const detail of $('[data-summary-memory-batches],[data-summary-persona-batches]'))detail.addEventListener('toggle',()=>{if(detail.open)painting.flush();});
  const checkPersonaBatchScope=scope=>{if(JSON.stringify(readViewState(app).core?.scope)!==scope)throw new Error('聊天已切换，请重新选择批次');};
+ $('[data-persona-select-toggle]')?.addEventListener('click',()=>{
+   personaSelecting=!personaSelecting;
+   if(personaSelecting)for(const row of $('[data-persona-compact][open]'))row.open=false;
+   else personaSelected.clear();
+   refreshPersonaSelection(readViewState(app));
+ });
+ $('[data-persona-select-page]')?.addEventListener('click',()=>{
+   for(const row of $('[data-persona-compact]'))if(!row.hidden)personaSelected.add(row.dataset.personaCompact);
+   refreshPersonaSelection(readViewState(app));
+ });
+ $('[data-persona-clear-selection]')?.addEventListener('click',()=>{personaSelected.clear();refreshPersonaSelection(readViewState(app));});
+ $('[data-persona-clear-queue]')?.addEventListener('click',e=>void run(async()=>{
+   const scope=JSON.stringify(readViewState(app).core?.scope),plan=readViewState(app).dynamicPersona?.manualPlan;
+   if(!plan||!['running','paused','failed'].includes(plan.status))throw new Error('当前没有待执行队列');
+   if(!await uiHost.confirm?.('清空当前待执行的人设队列？已完成的角色 YAML 档案不受影响。'))return;
+   if(readViewState(app).dynamicPersona?.busy)await app.pauseDynamicPersonaManual();
+   for(let i=0;i<100&&readViewState(app).dynamicPersona?.busy;i++)await new Promise(resolve=>setTimeout(resolve,100));
+   checkPersonaBatchScope(scope);
+   await app.discardDynamicPersonaManual();
+   personaSelected.clear();personaBatchRenderStamp='';paintSummaryModules(readViewState(app));
+ },{name:'dynamic-persona',button:e.currentTarget}));
+ for(const btn of $('[data-persona-bulk]'))btn.addEventListener('click',()=>void run(async()=>{
+   const keys=[...personaSelected],action=btn.dataset.personaBulk;
+   if(!keys.length)throw new Error('请先选择批次');
+   const scope=JSON.stringify(readViewState(app).core?.scope);
+   const msg=action==='delete'
+     ? '删除所选 '+keys.length+' 个人设批次？删除尾部已保存批次将自动回滚档案至该批前状态，手动编辑档案保留，聊天原文不变。'
+     : action==='regenerate'
+       ? '按楼层顺序重新生成所选 '+keys.length+' 个人设批次？前批演进结果会自动传给后批。'
+       : '重试所选 '+keys.length+' 个人设批次？同一批内已完成的角色会自动跳过。';
+   if(!await uiHost.confirm?.(msg))return;
+   checkPersonaBatchScope(scope);
+   const res=await app.manageDynamicPersonaBatches(keys,action);
+   personaSelected.clear();if(action==='delete'&&!personaBatchItems.length)personaSelecting=false;
+   personaBatchRenderStamp='';paintSummaryModules(readViewState(app));
+   return res;
+ },{name:'dynamic-persona',button:btn}));
+ $('[data-persona-batch-rows]')?.addEventListener('click',e=>{
+   const actionBtn=e.target?.closest?.('[data-persona-row-action]');
+   if(!actionBtn)return;
+   const action=actionBtn.dataset.personaRowAction,key=actionBtn.dataset.personaRowKey;
+   if(!action||!key)return;
+   void run(async()=>{
+     const scope=JSON.stringify(readViewState(app).core?.scope);
+     if(action==='delete'&&!await uiHost.confirm?.('删除此人设批次？删除尾部批次会自动回滚至该批前状态，手动编辑档案保留，聊天原文不变。'))return;
+     if(action==='regenerate'&&!await uiHost.confirm?.('重新生成此人设批次？将按顺序重新 1对1 深雕本批活跃角色。'))return;
+     checkPersonaBatchScope(scope);
+     const res=await app.manageDynamicPersonaBatches([key],action);
+     personaSelected.delete(key);personaBatchRenderStamp='';paintSummaryModules(readViewState(app));
+     return res;
+   },{name:'dynamic-persona',button:actionBtn});
+ });
  
  for(const [key,delta] of [['prev',-1],['next',1]])$(`[data-persona-batch-${key}]`)?.addEventListener('click',()=>{personaBatchPage=Math.max(0,personaBatchPage+delta);paintSummaryModules(readViewState(app));});
  actions['per-call-mode']=async()=>{const patch={summaryReviewEnabled:false,summaryStaged:false,autoMergeEnabled:false,autoQualityEnabled:false};await app.saveSettings(patch);for(const key of Object.keys(patch))dirtyApi.delete(key);fill();feedback('已改为一次主总结；不自动追加分工、合并和校对请求。API、楼数、回复上限不变。','success');};

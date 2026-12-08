@@ -22,7 +22,7 @@ function queueDynamicPersona({catchUp=false}={}){
       if(!appScope.core.settings.dynamicPersonaEnabled)await appScope.saveSettings({dynamicPersonaEnabled:true});guard();
       // Unfinished user queue continues; otherwise sync only characters whose interaction
       // watermark is reached (no forced calls for characters without new scenes).
-      return unfinished?appScope.dynamicPersona.resumeManual():appScope.dynamicPersona.drain({maxCharacters:catchUp?8:3});
+      return unfinished?appScope.dynamicPersona.resumeManual():appScope.dynamicPersona.drain({maxBatches:catchUp?6:2});
     });
     appScope.personaLaunch=work.finally(()=>{appScope.personaLaunch=null;appScope.dynamicPersona.wake();appScope.notify();});
     return appScope.personaLaunch;

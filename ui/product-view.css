@@ -1060,7 +1060,7 @@
 #memo-product-shell .memo-unified-batch-grid .memo-batch-status::after,#memo-product-shell .memo-compact-dot{content:'';display:block;width:6px;height:6px;border-radius:50%;background:#9c8b71;flex:none}
 #memo-product-shell .memo-unified-batch-grid [data-state="saved"]::after,#memo-product-shell .memo-compact-dot[data-state="saved"]{background:#9bb69c}
 #memo-product-shell .memo-unified-batch-grid [data-state="failed"]::after,#memo-product-shell .memo-compact-dot[data-state="failed"]{background:#d28c80}
-#memo-product-shell .memo-compact-dot[data-state="candidate"]{background:#d9b573}
+#memo-product-shell .memo-unified-batch-grid [data-state="candidate"]::after,#memo-product-shell .memo-compact-dot[data-state="candidate"]{background:#d9b573}
 #memo-product-shell .memo-unified-batch-grid :is(.memo-batch-row,.memo-compact-batch)[open]{grid-column:1/-1;background:#2a2028;border-color:#c19c5e}
 #memo-product-shell .memo-unified-batch-grid :is(.memo-batch-row,.memo-compact-batch)[open]>summary{justify-content:flex-start;border-bottom:1px solid #a5844a40}
 #memo-product-shell .memo-unified-batch-grid :is([data-batch-body],.memo-compact-detail){padding:14px;overflow-wrap:anywhere}
@@ -1235,20 +1235,20 @@
 #memo-product-shell .memo-batch-selection-actions>button{flex:1 1 104px}
 #memo-product-shell .memo-batch-selection [data-retry-parallel-control]{display:flex;align-items:center;gap:6px;margin:0;color:#cdb68e;font-size:12px}
 #memo-product-shell .memo-batch-selection [data-retry-parallel-count]{width:56px;min-height:44px;padding:4px 6px;text-align:center}
-#memo-product-shell .memo-batch-selection [data-bulk="delete"]{color:#efb7ac;border-color:#9c594f}
+#memo-product-shell .memo-batch-selection :is([data-bulk="delete"],[data-persona-bulk="delete"],[data-persona-clear-queue]){color:#efb7ac;border-color:#9c594f}
 #memo-product-shell .memo-batch-selection [data-batch-selection-more]>summary{width:max-content;max-width:100%;box-sizing:border-box}
-#memo-product-shell .memo-unified-batch-grid:has(>[data-batches][data-selecting="true"]){grid-template-columns:repeat(auto-fill,minmax(min(100%,86px),1fr))}
+#memo-product-shell .memo-unified-batch-grid:has(>:is([data-batches],[data-persona-batch-rows])[data-selecting="true"]){grid-template-columns:repeat(auto-fill,minmax(min(100%,86px),1fr))}
 #memo-product-shell .memo-unified-batch-grid [data-selecting="true"]>.memo-batch-row>summary{
   position:relative;display:grid;grid-template-columns:auto 6px;justify-content:center;align-content:center;gap:3px 5px;
   min-height:52px!important;padding:5px!important;cursor:pointer;
 }
 #memo-product-shell .memo-unified-batch-grid [data-selecting="true"] .memo-batch-check{position:absolute;inset:0;z-index:1;grid-area:auto;min-width:0;min-height:0}
-#memo-product-shell .memo-unified-batch-grid [data-selecting="true"] [data-select-batch]{position:absolute;opacity:0;width:1px;height:1px;min-width:0;min-height:0}
+#memo-product-shell .memo-unified-batch-grid [data-selecting="true"] :is([data-select-batch],[data-select-persona-batch]){position:absolute;opacity:0;width:1px;height:1px;min-width:0;min-height:0}
 #memo-product-shell .memo-unified-batch-grid [data-selecting="true"] .memo-batch-check:has(:focus-visible){outline:2px solid #e5c88f;outline-offset:-4px}
 #memo-product-shell .memo-unified-batch-grid [data-selecting="true"] .memo-batch-title{grid-column:1;grid-row:1}
 #memo-product-shell .memo-unified-batch-grid [data-selecting="true"] .memo-batch-status{grid-column:2;grid-row:1}
 #memo-product-shell .memo-unified-batch-grid [data-selecting="true"] .memo-batch-range{display:block;grid-column:1/-1;color:#baa384;font-size:10px;text-align:center;overflow-wrap:anywhere}
-#memo-product-shell [data-batches][data-selecting="true"]>.memo-batch-row:has([data-select-batch]:checked){background:#563344;border-color:#d8b16d;box-shadow:inset 0 0 0 1px #d8b16d}
+#memo-product-shell :is([data-batches],[data-persona-batch-rows])[data-selecting="true"]>.memo-batch-row:has(:is([data-select-batch],[data-select-persona-batch]):checked){background:#563344;border-color:#d8b16d;box-shadow:inset 0 0 0 1px #d8b16d}
 #memo-product-shell .memo-unified-pagination{gap:5px;font-size:11px;margin:10px 0;justify-content:flex-start}
 #memo-product-shell .memo-unified-pagination :is(button,select){min-height:30px!important;height:30px;padding:2px 5px;font-size:11px}
 #memo-product-shell .memo-unified-pagination select{width:48px}
@@ -1455,11 +1455,15 @@
 #memo-product-shell .memo-dir-edit-box{display:flex;flex-direction:column;gap:6px;margin-top:4px}
 #memo-product-shell .memo-dir-edit-box input{width:100%;min-height:34px;font-size:13px}
 
-/* ===== Persona 2.0 Badges, Character Picker & Static-Shield Audit ===== */
-#memo-product-shell .memo-unified-batch-grid[data-unified-batches="persona"]{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}
+/* ===== Persona 2.0 Badges, Soft Archetype Chips, Batch Chars & Static-Shield Audit ===== */
 #memo-product-shell .memo-p2-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 #memo-product-shell .memo-p2-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;line-height:1.45;border:1px solid #a6854a55;background:#352530;color:#dfd0b4}
 #memo-product-shell .memo-p2-badge.is-locked{border-color:#d9a97899;background:#4c3040;color:#f5dfb8}
+#memo-product-shell .memo-p2-archetype-bar{margin:6px 0 8px;padding:7px 10px;border-radius:8px;border:1px solid #c5956052;background:#2f222b;display:flex;flex-direction:column;gap:5px}
+#memo-product-shell .memo-p2-archetype-chip{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11.5px;font-weight:500;border:1px solid #dfb67b77;background:#4b303f;color:#f7e2be}
+#memo-product-shell .memo-p2-archetype-flavor{font-size:11.5px;color:#cdb796;line-height:1.5}
+#memo-product-shell .memo-p2-batch-chars{margin:6px 0 8px;display:flex;flex-direction:column;gap:3px;font-size:12px;color:#d6c3a4}
+#memo-product-shell .memo-p2-batch-chars span{display:block;line-height:1.5}
 #memo-product-shell .memo-p2-char-picker{display:flex;flex-direction:column;gap:6px;margin:8px 0}
 #memo-product-shell .memo-p2-char-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid #a6854a44;background:#271e26;color:#d6c09c;font-size:12px;cursor:pointer}
 #memo-product-shell .memo-p2-char-chip input{margin:0;min-height:0;width:auto}

@@ -35,6 +35,9 @@ const application={previewSummary: appScope.previewSummary,runFocusSummary:(...a
     sculptDynamicPersona:(name,options)=>appScope.reservePersonaCommand(()=>appScope.logged('persona',async()=>{appScope.assertNoRetrospective();if(!appScope.enabled)throw new Error('插件已暂停，请先启用插件，再深雕角色');await appScope.dynamicPersona.load({savedOnly:true});if(!appScope.core.settings.dynamicPersonaEnabled)await appScope.saveSettings({dynamicPersonaEnabled:true});return appScope.dynamicPersona.sculptCharacter(name,options);})),
     setDynamicPersonaEntryShield:(addr,shielded)=>appScope.dynamicPersona.setEntryShield(addr,shielded),
     toggleDynamicPersonaGlobalLock:(id,locked)=>appScope.dynamicPersona.toggleGlobalLock(id,locked),
+    manageDynamicPersonaBatches:(keys,action)=>action==='delete'
+      ? appScope.logged('persona',async()=>{await appScope.dynamicPersona.load({savedOnly:true});return appScope.dynamicPersona.manageBatches(keys,'delete');})
+      : appScope.reservePersonaCommand(()=>appScope.logged('persona',async()=>{appScope.assertNoRetrospective();if(!appScope.enabled)throw new Error('插件已暂停，请先启用插件');await appScope.dynamicPersona.load({savedOnly:true});if(!appScope.core.settings.dynamicPersonaEnabled)await appScope.saveSettings({dynamicPersonaEnabled:true});return appScope.dynamicPersona.manageBatches(keys,action);})),
     retryDynamicPersonaReview:()=>appScope.logged('persona',()=>appScope.dynamicPersona.retryReview()),
     previewDeleteDynamicPersonaBatch:options=>appScope.dynamicPersona.previewDeleteBatch(options),
     deleteDynamicPersonaBatch:options=>appScope.logged('persona',()=>appScope.dynamicPersona.deletePersonaBatch(options)),

@@ -19,16 +19,29 @@ import { tierExampleCap } from './persona2-yaml.js';
 const CLEAN_CACHE = new WeakMap();
 const PARALLEL_RE = /<parallel_line\b|【平行线[｜|]/u;
 
-export const DYNAMIC_PERSONA_PROMPT = `你是中文角色塑造与声口演绎分析师，每次只聚焦解构 1 位角色，输出标准中文 YAML。
+export const DYNAMIC_PERSONA_PROMPT = `你是中文小说级角色塑造与声口演绎分析师，每次只聚焦解构 1 位角色，输出标准中文 YAML。本指导体系通用适用于任意世界观与题材，不偏向特定作品。
 
-写作准绳（现代有温度白描）：
-1. 人剧分离：剧情与对话只用来提炼这个人的性格骨相、处事方式、说话神态与心理反差，跳过单次零碎桥段、具体金额、背包物品、临时伤势、楼层号或章节号（具体发生过什么事由独立记忆系统负责）。
-2. 表现指导（expression_guide）写活人语感：写出她/他平常怎么接话、情绪松紧时的语气停顿与神态小动作、内心戏疏密与真实口吻；避开通用百科说明文腔、机械口癖配方或字数统计指标。
-3. 示范切片（positive_examples）：采用“场景距离标签：自然动作与“逐字口语示范对白”（括号内真实念头）”形式，贴合人物口语节奏，去剧透且不用玩家或模板占位符。
-4. 语体干净：行文平实有温度，避开对称辩证排比（如“不是……而是……”“没有……也没有……”“既……又……”）、强硬说教词、破折号以及半文言词。
-5. 全局与单对象严格分舱防串戏：
-   - 全局 character_profile 与 expression_guide 只写该角色面对世人与一般熟人的普遍底色、整体处事或说话方式演变；
-   - 仅针对某一个具体交互对象的软化、亲近、忌惮、称呼改变与“人前分寸 vs 独处落差”，统一归入独立区块 target_attitudes（按对象正式姓名分项），避免对单人的态度污染全局性格。`;
+一、双层分舱结构（客观档案 vs 深层解析严格分开）：
+- 客观档案区（character_profile + expression_guide）：只写可客观观察的骨相、气韵、声口习惯、微动作、示范切片与 OOC 边界。
+- 深层解析区（canon_analysis，即原作解析 / 人物深层演绎解析）：与客观档案清晰分离，专门剖析“表里反差的心理因果链、执念与软肋根源、重压下的选择逻辑与成长折点”，末尾统一以「演绎出口」收束成可直接落到戏上的演法总纲。对于有原作底稿或 T1/T2 核心角色，若原档案尚未包含 canon_analysis，主动补齐此独立区块；若已有完善的 canon_analysis，完整保留原有解析，只做局部微调或新增本局演进分组。
+- 单对象态度区（target_attitudes）：独立存放针对某一位具体交互对象的称呼、亲疏、语气变化与“人前分寸 vs 独处落差”，避免对单人的特殊态度污染全局性格。
+
+二、作家级立体人物塑造五维方法（让原创与已有角色都有血有肉）：
+1. 表里张力：区分人前维持的社交面具与独处/卸防时的真实底色，写出性格里的缝隙与矛盾感。
+2. 欲望与软肋：点明角色真正看重、想要守住的东西，以及触碰时会微妙失态、强撑或防御的逆鳞。
+3. 压力与防御机制：写清角色在尴尬、被试探、受伤、生气或动心时的本能应对习惯（如反讽转移、笑意更深、沉默做事、冷处理、先发制人或装傻带过）。
+4. 声口与微动作指纹（expression_guide）：写出活人语感（句式长短、停顿节奏、用词质地、情绪松紧时的语气切换）以及标志性微动作与眼神落点；positive_examples 采用“场景距离标签：自然动作与“逐字口语示范对白”（括号内真实念头）”形式，贴合口语节奏、去剧透且不用玩家或模板占位符。
+5. 演绎气韵软标签（character_profile.acting_archetype，通用戏路参考库）：
+   - 依据角色真实质地挑选 2~3 个“主气韵 + 辅助质地/反差”组合写入 tags，可从以下通用作家戏路谱系取材或贴合凝练（贴合才写，不硬套不堆砌）：
+     * 灵性/意象气韵：狐系（狡黠试探、笑意藏锋、借力打力）、猫系（慵懒骄矜、忽近忽远、慢热护己）、犬系（直球赤诚、情绪外露、护短热忱）、狼系（野性锋锐、目标直白、边界感强）、鹿系（清澈警觉、敏感易惊却带韧）、蛇系（冷静幽微、审时度势、耐心布局）、鹤系（疏离清贵、克己淡泊）、兔系（温软怯意或外绵内警）
+     * 气质与反差质地：冷傲系（端持克制、惜字慢热、暗里护短）、白花系（柔婉体面、真纯易碎或外柔内韧借势）、腹黑/笑面系（温言藏算、表里分层、拿捏人心）、毒舌/嘴硬心软系（用拆台遮掩关切、口嫌体正直）、温润/君子系（礼数周全、克己留白、温和有硬骨）、慵懒/散漫系（表面敷衍、关键落点极准）、疯批/偏执系（极度专注、自洽执念、强张力）、阳光/赤子系（明朗热忱、自愈力强）、清冷/孤傲系（情绪内收、破冰反差深）、老成/谋士系（沉稳通透、先观局后落子）、烟火/市井系（精明鲜活、务实机灵）、脆弱/破碎感系（克制隐忍下的易碎瞬间）
+   - 必须附 note：“仅作气韵与戏路参考，避免脸谱化套路，具体言行仍以性格底色与声口为准”；
+   - 必须附 flavor：1~2 句落地白描，点明该组合在这位角色身上的具体反差落点与举止语气体现（例如同为白花系，说明是真纯良还是柔中带刺；同为冷傲系，说明是高标准挑剔还是不擅表达）。
+
+三、写作克制与保护原设准则：
+1. 人剧分离：剧情只用来提炼性格骨相、处事方式、气韵声口与心理演进，跳过单次琐碎事件流水、具体金额、背包物品、临时伤势、楼层号或章节号（具体情节由独立记忆系统记录）。
+2. 语体干净：现代有温度白描，避开通用说明书腔、机械口癖配方、字数统计、“不是……而是……/既……又……”排比、破折号及半文言词。
+3. 已有完善设定以“保留原设、补充缺失、记录演进”为主：不清空、不简写覆盖作者原有细致设定；仅补充尚缺的软标签/深层解析，或以局部微调与新增演进子项体现剧情带来的真实转变。`;
 
 /**
  * Extract contiguous, speaker-context-preserved Scene Clips (`f-1` preceding turn + matched floor `f`)
@@ -234,20 +247,39 @@ export function buildPersonaEvolutionRequest({
   name,
   tier = 'T2',
   currentYamlText = '',
+  previousThrough = 0,
+  batchRange = null,
   sceneClips = [],
   memoryContext = '',
   lockBackground = true,
   lockGlobal = false,
+  hasRichBaseline = false,
+  hasCanonAnalysis = false,
+  hasActingArchetype = false,
   customPrompt = '',
   model = '',
   maxTokens = 0,
 }) {
   const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
-  const lockRule = lockGlobal
-    ? '当前角色已开启【锁定全局底色】：本次只分析并输出 target_attitudes（面对本批交互对象的称呼、态度与人前人后分寸变化），省略 character_profile、expression_guide 与 canon_analysis。'
-    : lockBackground
-      ? '增量演进规则：未发生实质变化的字段直接省略，切勿把整份原档案重抄一遍；character_profile.background 保持入局前底色不动。只有当本批剧情确实体现了常态身份/外貌持续蜕变、整体处事方式或说话底色演变、心理因果/演绎出口推进、值得轮换的新高光台词切片，或对具体对象的态度/称谓变化时，才输出对应的局部 YAML 子键。'
-      : '增量演进规则：未发生实质变化的字段直接省略，切勿重抄整份原档案；若本批揭示了新的过往身世可补充 character_profile.background，其余仅输出发生实质演进的局部 YAML 子键。';
+  const preserveRules = [];
+  if (lockGlobal) {
+    preserveRules.push('当前角色已开启【锁定全局底色】：本次只分析并输出 target_attitudes（面对本批交互对象的称呼、态度与人前人后分寸变化），省略 character_profile、expression_guide 与 canon_analysis。');
+  } else {
+    if (hasRichBaseline) {
+      preserveRules.push('【完善设定保护原则】该角色已有较齐全的底稿设定：原有 basic、appearance、background、core_traits、speaking_habits、boundaries 与既有解析均属于珍贵有效信息，请勿清空或缩略重写原有字段。仅当剧情带来真实转变时，通过新增演进子键（如 core_traits.本局演进、speaking_habits.本局微调、canon_analysis.本局心理演进）或补充新示范切片来增量叠写；未改变的旧字段直接省略，程序会自动 100% 完整保留。');
+    } else if (lockBackground) {
+      preserveRules.push('增量演进规则：未发生实质变化的字段直接省略，无需重抄整份原档案；character_profile.background 保持入局前底色不动，仅输出发生真实演进或需要补全的局部 YAML 子键。');
+    } else {
+      preserveRules.push('增量演进规则：未发生实质变化的字段直接省略，无需重抄整份原档案；若本批揭示新身世可补充 character_profile.background，其余仅输出发生真实演进或需要补全的局部 YAML 子键。');
+    }
+    if (!hasActingArchetype) {
+      preserveRules.push('【补全气韵软标签】当前底稿尚无 character_profile.acting_archetype：请结合底稿与本批互动，补入 2~3 个贴合的软标签 tags、去脸谱化 note 与具体反差落点 flavor。');
+    }
+    if (!hasCanonAnalysis && tier !== 'T3') {
+      preserveRules.push('【补全独立深层解析区】当前底稿尚无独立的 canon_analysis（原作解析 / 深层演绎解析）区块：请在不动摇原有客观档案的前提下，单独补写 canon_analysis（含 2~3 组具名心理因果/反差分析，每组 1~2 条具体因果子键，末尾以「演绎出口」收束成可直接落到戏上的演法总纲），与客观 YAML 保持清晰分舱。');
+    }
+  }
+  const lockRule = preserveRules.join('\n');
 
   const system = [
     basePrompt,
@@ -256,12 +288,19 @@ export function buildPersonaEvolutionRequest({
     `若下方场景只是常规过场，该角色的处事方式、说话风格、心理水位与对象态度均无实质新演变，直接输出：\n\`\`\`yaml\nstatus: unchanged\nreason: 简短说明原因\n\`\`\`\n否则只输出包含变更子键的 YAML 代码块（顶层可含 character_profile、expression_guide${tier === 'T3' ? '' : '、canon_analysis'}、target_attitudes），未提及的子键由程序自动完整保留。`,
   ].join('\n\n');
 
+  const rangeLabel = batchRange && Number.isInteger(batchRange.startIndex) && Number.isInteger(batchRange.endIndex)
+    ? `本批 ${batchRange.startIndex}–${batchRange.endIndex} 楼`
+    : '本阶段';
+  const prevHeading = previousThrough > 0
+    ? `## 该角色当前生效的 YAML 档案（已承接前序批次累积演进至第 ${previousThrough} 楼，请基于此底稿延续并吸收${rangeLabel}的新变化，未变部分省略即可）`
+    : '## 该角色当前生效的 YAML 档案（对照基线，未变部分省略即可）';
+
   const userParts = [
     `目标演进角色：${name}`,
-    `## 该角色当前生效的 YAML 档案（对照基线，未变部分省略即可）\n\`\`\`yaml\n${currentYamlText}\n\`\`\``,
+    `${prevHeading}\n\`\`\`yaml\n${currentYamlText}\n\`\`\``,
     ...(memoryContext ? [`## 近期相关事件与关系线索（只用来理解心理与态度转折，勿写事件流水账）\n${memoryContext}`] : []),
-    `## 本阶段该角色专属出场互动原文切片\n${sceneClips.join('\n\n')}`,
-    `请评估「${name}」在这些对手戏中是否出现真实的性格/处事/说话方式演变，或对在场具体对象的态度与称呼变化，输出极简增量 YAML 补丁（无实质变化则返回 status: unchanged）。`,
+    `## ${rangeLabel}该角色专属出场互动原文切片\n${sceneClips.join('\n\n')}`,
+    `请承接前序演进底稿，评估「${name}」在${rangeLabel}对手戏中是否出现真实的气韵软标签（acting_archetype）、性格/处事/说话方式演变，或对在场具体对象的态度与称呼变化，输出极简增量 YAML 补丁（无实质变化则返回 status: unchanged）。`,
   ];
 
   return {

@@ -52,11 +52,11 @@ ${field('当前聊天自动起算楼层', '<input data-persona-start type="numbe
 <div class="memo-actions"><button type="button" data-persona-save>保存设置</button></div>
 </div>
 <div class="memo-card" data-persona-manual hidden>
-<h4>1对1 角色 YAML 手动深雕</h4><p class="memo-help">每次 API 调用严格只深雕 1 位角色，基于该角色出场楼层原文与打星高光构建/演进 YAML。未勾选角色时自动选取权重最高的常驻主配角。</p>
-<div class="memo-grid">${field('从哪一楼', '<input type="number" min="0" value="1" data-persona-manual-start>')}${field('到哪一楼', '<input type="number" min="0" data-persona-manual-end>')}</div>
+<h4>按楼层分批手动更新（前批自动传后批）</h4><p class="memo-help">按「每批多少楼」顺序推进，前一批演进出的动态人设自动传给下一批作基线。每批内部仅对本批出场的常驻非玩家角色 1对1 深雕；也可手动勾选指定角色。</p>
+<div class="memo-grid">${field('从哪一楼', '<input type="number" min="0" value="1" data-persona-manual-start>')}${field('到哪一楼', '<input type="number" min="0" data-persona-manual-end>')}${field('每批多少楼', '<input type="number" min="1" max="200" value="40" data-persona-manual-size>')}</div>
 <div class="memo-p2-char-picker" data-persona-manual-chars></div>
 <label><input type="checkbox" checked data-persona-manual-handoff> 完成后推进自动起算楼层</label>
-<div class="memo-actions"><button type="button" data-persona-manual-start-run>开始 1对1 深雕</button></div>
+<div class="memo-actions"><button type="button" data-persona-manual-start-run>开始按批更新</button></div>
 <p role="status" data-persona-manual-status></p>
 <div class="memo-actions"><button type="button" data-persona-manual-pause>暂停队列</button><button type="button" data-persona-manual-continue>继续未完成</button><button type="button" data-persona-manual-discard>清空队列</button></div>
 <div data-persona-manual-items></div><div class="memo-actions"><button type="button" data-persona-manual-prev>上一页</button><span data-persona-manual-page></span><button type="button" data-persona-manual-next>下一页</button></div>
@@ -124,12 +124,16 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
       .map(el => el.value)
       .filter(Boolean);
 
-  const manualOptions = () => ({
-    startIndex: Number($('[data-persona-manual-start]').value),
-    endIndex: Number($('[data-persona-manual-end]').value),
-    characters: selectedManualChars(),
-    handoff: $('[data-persona-manual-handoff]').checked,
-  });
+  const manualOptions = () => {
+    const rawSize = Number($('[data-persona-manual-size]')?.value);
+    return {
+      startIndex: Number($('[data-persona-manual-start]').value),
+      endIndex: Number($('[data-persona-manual-end]').value),
+      ...(Number.isFinite(rawSize) && rawSize >= 1 ? { batchSize: Math.min(200, Math.floor(rawSize)) } : {}),
+      characters: selectedManualChars(),
+      handoff: $('[data-persona-manual-handoff]').checked,
+    };
+  };
 
   for (const sel of ['start', 'end', 'size', 'handoff']) {
     $('[data-persona-manual-' + sel + ']')?.addEventListener('input', () => { manualDirty = true; });
@@ -179,21 +183,29 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
   function candidateRolesList(d) {
     const map = new Map();
     for (const [k, info] of Object.entries(d.autoCastings ?? {})) {
-      if (info?.name && (info.weight ?? 0) >= 3) map.set(k, { name: info.name, weight: info.weight });
+      if (info?.name && (info.weight ?? 0) >= 3) {
+        map.set(k, { name: info.name, weight: info.weight, playerControlled: Boolean(info.playerControlled) });
+      }
     }
     for (const [k, ov] of Object.entries(d.castingOverrides ?? {})) {
       if (ov?.name && ['lead', 'core', 'support'].includes(ov.role)) {
         const w = ov.role === 'lead' ? 5 : ov.role === 'core' ? 4 : 3;
-        map.set(k, { name: ov.name, weight: w });
+        map.set(k, { name: ov.name, weight: w, playerControlled: Boolean(ov.playerControlled) });
       }
     }
     for (const p of currentPersonaProfiles(d.profiles ?? [])) {
       // Untouched canon adoptions are the whole card cast; only list characters this chat has shaped.
       if (isPristineCanonProfile(p)) continue;
       const k = p.name.toLocaleLowerCase();
-      if (!map.has(k)) map.set(k, { name: p.name, weight: p.tier === 'T1' ? 5 : p.tier === 'T2' ? 4 : 3 });
+      if (!map.has(k)) {
+        map.set(k, {
+          name: p.name,
+          weight: p.tier === 'T1' ? 5 : p.tier === 'T2' ? 4 : 3,
+          playerControlled: Boolean(p.casting?.playerControlled),
+        });
+      }
     }
-    return [...map.values()].sort((a, b) => b.weight - a.weight || a.name.localeCompare(b.name, 'zh-CN')).slice(0, 16);
+    return [...map.values()].sort((a, b) => Number(a.playerControlled) - Number(b.playerControlled) || b.weight - a.weight || a.name.localeCompare(b.name, 'zh-CN')).slice(0, 16);
   }
 
   function paint(s) {
@@ -209,6 +221,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
       $('[data-persona-profiles]')?.replaceChildren();
       if ($('[data-persona-manual-start]')) $('[data-persona-manual-start]').value = 1;
       if ($('[data-persona-manual-end]')) $('[data-persona-manual-end]').value = '';
+      if ($('[data-persona-manual-size]')) $('[data-persona-manual-size]').value = s.settings?.dynamicPersonaEvery ?? 40;
       if ($('[data-persona-manual-handoff]')) $('[data-persona-manual-handoff]').checked = true;
     }
 
@@ -220,6 +233,9 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     if (!manualDirty && d.lastIndex !== null && d.lastIndex !== undefined && $('[data-persona-manual-end]')) {
       $('[data-persona-manual-end]').value = d.lastIndex;
     }
+    if (!manualDirty && $('[data-persona-manual-size]')) {
+      $('[data-persona-manual-size]').value = s.settings?.dynamicPersonaEvery ?? 40;
+    }
     // The shield checkbox is a normal [data-setting] field: product-view fill() owns it with dirty tracking.
 
     // Render 1-on-1 character checkboxes
@@ -230,20 +246,20 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
       if (charPickerStamp !== nextPickerStamp) {
         charPickerStamp = nextPickerStamp;
         picker.innerHTML = candidates.length
-          ? `<span class="memo-help">选择要深雕的常驻角色（不勾选则自动按权重队列处理）：</span><div class="memo-p2-badges">${candidates.map(c => `<label class="memo-p2-char-chip"><input type="checkbox" data-persona-manual-char value="${esc(c.name)}"><span>${esc(c.name)}</span></label>`).join('')}</div>`
-          : '<p class="memo-help">暂无常驻主配角名单，请先完成一批记忆总结或直采原书 YAML。</p>';
+          ? `<span class="memo-help">指定要更新的角色（不勾选则每批自动处理本批出场的常驻非玩家角色）：</span><div class="memo-p2-badges">${candidates.map(c => `<label class="memo-p2-char-chip"><input type="checkbox" data-persona-manual-char value="${esc(c.name)}"><span>${esc(c.name)}${c.playerControlled ? '（玩家·默认跳过）' : ''}</span></label>`).join('')}</div>`
+          : '<p class="memo-help">暂无常驻主配角名单，留空即可按楼层自动扫描，或先完成一批记忆总结 / 直采原书 YAML。</p>';
       }
     }
 
     const manual = d.manualPlan;
     const items = manual?.items ?? [];
-    const saved = items.filter(b => b.status === 'saved').length;
     const unfinished = ['paused', 'running', 'failed'].includes(manual?.status);
-    const statusMap = { paused: '已暂停', running: '正在 1对1 深雕', failed: '当前角色未完成，可继续', completed: '队列已完成', discarded: '已清空' };
+    const isFloorPlan = manual?.kind === 'floor_batches' || items.every(b => b.kind === 'floor_batch' || !b.name);
+    const statusMap = { paused: '已暂停', running: '正在按批顺序深雕', failed: '当前批次未完成，可继续', completed: '队列已完成', discarded: '已清空' };
     const handled = items.filter(b => ['saved', 'skipped'].includes(b.status)).length;
     $('[data-persona-manual-status]').textContent = manual
-      ? `${manual.startIndex}–${manual.endIndex} 楼 · ${statusMap[manual.status] ?? manual.status} · ${handled}/${items.length} 位角色。${manual.message ?? ''}`
-      : '还没有 1对1 手动深雕队列。';
+      ? `${manual.startIndex}–${manual.endIndex} 楼${manual.batchSize ? `（每批 ${manual.batchSize} 楼）` : ''} · ${statusMap[manual.status] ?? manual.status} · ${handled}/${items.length} ${isFloorPlan ? '批' : '项'}。${manual.message ?? ''}`
+      : '还没有手动更新批次队列。';
     $('[data-persona-manual-continue]').disabled = !unfinished || Boolean(d.busy) || (manual?.status === 'running' && !items.some(b => b.status === 'failed'));
     $('[data-persona-manual-continue]').hidden = !unfinished;
     $('[data-persona-manual-pause]').disabled = manual?.status !== 'running';
@@ -261,7 +277,21 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     if (manualStamp !== nextManualStamp) {
       manualStamp = nextManualStamp;
       $('[data-persona-manual-items]').innerHTML = items.slice(manualPage * 10, manualPage * 10 + 10)
-        .map(b => `<p>${esc(b.name ?? '角色')}（${b.startIndex}–${b.endIndex} 楼）· ${b.status === 'saved' ? (b.unchanged ? '无实质变化' : '已更新 YAML') : b.status === 'skipped' ? '无新增出场，已跳过（未调用模型）' : b.status === 'failed' ? '未完成：' + esc(b.error ?? '可继续重试') : '等待深雕'}</p>`)
+        .map(b => {
+          if (b.kind === 'floor_batch' || !b.name) {
+            const doneChars = (b.characterResults ?? []).filter(r => r.status === 'saved').length;
+            const totalChars = b.characters?.length ?? b.characterResults?.length ?? 0;
+            const state = b.status === 'saved'
+              ? (totalChars ? `已完成（更新 ${doneChars}/${totalChars} 人）` : '已完成（本批无新增出场，0 API）')
+              : b.status === 'failed'
+                ? '未完成：' + esc(b.error ?? '可重试')
+                : b.status === 'running'
+                  ? '正在处理'
+                  : '等待按序处理';
+            return `<p>${b.startIndex}–${b.endIndex} 楼 · ${state}</p>`;
+          }
+          return `<p>${esc(b.name ?? '角色')}（${b.startIndex}–${b.endIndex} 楼）· ${b.status === 'saved' ? (b.unchanged ? '无实质变化' : '已更新 YAML') : b.status === 'skipped' ? '无新增出场，已跳过（未调用模型）' : b.status === 'failed' ? '未完成：' + esc(b.error ?? '可继续重试') : '等待深雕'}</p>`;
+        })
         .join('');
     }
 
@@ -350,6 +380,11 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
         : '';
 
       const targetCount = p.yaml?.target_attitudes?.length ?? 0;
+      const archetype = p.yaml?.character_profile?.acting_archetype;
+      const archetypeTags = Array.isArray(archetype?.tags) ? archetype.tags.filter(Boolean) : [];
+      const archetypeHTML = archetypeTags.length
+        ? `<div class="memo-p2-archetype-bar"><span class="memo-help">演绎参考气韵（仅作戏路参考，避免脸谱化）：</span><div class="memo-p2-badges">${archetypeTags.map(t => `<span class="memo-p2-archetype-chip">${esc(t)}</span>`).join('')}</div>${archetype?.flavor ? `<small class="memo-p2-archetype-flavor">${esc(archetype.flavor)}</small>` : ''}</div>`
+        : '';
       const pristine = isPristineCanonProfile(p);
       const badges = [
         `<span class="memo-p2-badge">${esc(p.tier ?? 'T2')}</span>`,
@@ -359,7 +394,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
         p.locked ? '<span class="memo-p2-badge is-locked">全档已锁</span>' : '',
       ].filter(Boolean).join('');
 
-      card.innerHTML = `<div class="memo-top"><h4>${esc(p.name)}</h4><div class="memo-p2-badges">${badges}</div></div><p class="memo-help">依据至 #${p.through ?? 0} 楼 · ${p.bindings?.length ? `已绑定 ${p.bindings.length} 条原书纯静态条目` : '独立 YAML 档案（不改动原卡）'}</p><div class="memo-packet">${esc(p.text)}</div><details data-persona-editor><summary>编辑 YAML 档案与锁定选项</summary><textarea rows="12" data-persona-edit>${esc(p.text ?? '')}</textarea><label>别称与简称（逗号分隔）<input data-persona-aliases value="${esc((p.aliases ?? []).join('，'))}"></label><label><input type="checkbox" data-persona-lock-global-input ${p.lockGlobal ? 'checked' : ''}> 锁定全局底色（仅允许更新对特定对象态度）</label><label><input type="checkbox" data-persona-lock ${p.locked ? 'checked' : ''}> 锁定整份档案（不让 AI 自动更新）</label><button type="button" data-persona-commit>保存 YAML</button></details>${mergeEditor}${personaSourceDetails(p, d.worldbook?.guide, p.bindings ?? [])}<div class="memo-actions"><button type="button" class="memo-primary" data-persona-sculpt-now>立即 1对1 深雕</button><button type="button" data-persona-toggle-global-lock>${p.lockGlobal ? '解锁全局底色' : '锁定全局底色'}</button><button type="button" data-persona-undo>恢复上一版</button><button type="button" data-persona-delete>删除档案</button></div>`;
+      card.innerHTML = `<div class="memo-top"><h4>${esc(p.name)}</h4><div class="memo-p2-badges">${badges}</div></div>${archetypeHTML}<p class="memo-help">依据至 #${p.through ?? 0} 楼 · ${p.bindings?.length ? `已绑定 ${p.bindings.length} 条原书纯静态条目` : '独立 YAML 档案（不改动原卡）'}</p><div class="memo-packet">${esc(p.text)}</div><details data-persona-editor><summary>编辑 YAML 档案与锁定选项</summary><textarea rows="12" data-persona-edit>${esc(p.text ?? '')}</textarea><label>别称与简称（逗号分隔）<input data-persona-aliases value="${esc((p.aliases ?? []).join('，'))}"></label><label><input type="checkbox" data-persona-lock-global-input ${p.lockGlobal ? 'checked' : ''}> 锁定全局底色（仅允许更新对特定对象态度）</label><label><input type="checkbox" data-persona-lock ${p.locked ? 'checked' : ''}> 锁定整份档案（不让 AI 自动更新）</label><button type="button" data-persona-commit>保存 YAML</button></details>${mergeEditor}${personaSourceDetails(p, d.worldbook?.guide, p.bindings ?? [])}<div class="memo-actions"><button type="button" class="memo-primary" data-persona-sculpt-now>立即 1对1 深雕</button><button type="button" data-persona-toggle-global-lock>${p.lockGlobal ? '解锁全局底色' : '锁定全局底色'}</button><button type="button" data-persona-undo>恢复上一版</button><button type="button" data-persona-delete>删除档案</button></div>`;
 
       const action = (sel, fn) => card.querySelector(sel)?.addEventListener('click', e => run(fn, { name: 'dynamic-persona', button: e.currentTarget }));
       action('[data-persona-commit]', async () => {
