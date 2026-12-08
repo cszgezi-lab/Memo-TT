@@ -958,6 +958,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
   focusQuery = query,
   sceneContext = '',
   dossierPeople = [],
+  playerName = '',
   customModules = [],
   starredFloors = [],
   directoryOverrides = {},
@@ -1006,6 +1007,17 @@ export async function recallMemoryMemo2(cards, query, settings, {
   }
   for (const p of [...(sceneSignals.discussedPeople ?? []), ...dossierPeople]) {
     activePeople.add(foldName(canonical(p)));
+  }
+  const cleanPlayer = String(playerName ?? '').trim();
+  if (cleanPlayer && cleanPlayer.length <= 48 && !/^(?:user|assistant|system|玩家|用户|我|主角|narrator|旁白)$/iu.test(cleanPlayer)) {
+    const resolvedPlayer = canonical(cleanPlayer);
+    const pk = foldName(resolvedPlayer);
+    const knownPerson = (lexicon.entries ?? []).some(e => !e.disabled && e.kind === '人物' && foldName(e.name) === pk)
+      || activeCards.some(c => c.category === 'entityFactChanges' && characterRecordSubjects(c).some(s => foldName(canonical(s)) === pk));
+    if (knownPerson) {
+      activePeople.add(pk);
+      presentPeople.add(pk);
+    }
   }
   const preDictHit = dictionaryQuery(cleanedFocusQuery, lexicon, { expandTopics: false });
   for (const term of preDictHit.terms ?? []) {
@@ -1213,26 +1225,31 @@ export async function recallMemoryMemo2(cards, query, settings, {
 
   for (const rel of allRelChains.slice(0, 8)) {
     const u = estimateUnits(`${rel.pair.join(' ')} ${rel.chain} ${rel.latest}`) + 25;
-    if (activeUsed + u > activeStateBudget * 0.48 && chosenRels.length >= 2) break;
+    if (activeUsed + u > activeStateBudget * 0.45 && chosenRels.length >= 2) break;
     chosenRels.push(rel);
     activeUsed += u;
   }
   for (const diy of allDiyItems.slice(0, 10)) {
     const u = estimateUnits(`${diy.subject} ${diy.label} ${diy.value}`) + 20;
-    if (activeUsed + u > activeStateBudget * 0.68 && chosenDiy.length >= 2) break;
+    if (activeUsed + u > activeStateBudget * 0.60 && chosenDiy.length >= 2) break;
     chosenDiy.push(diy);
     activeUsed += u;
   }
-  for (const th of allActiveThreads.slice(0, 10)) {
-    const u = estimateUnits(`${th.title} ${th.content}`) + 25;
-    if (activeUsed + u > activeStateBudget * 0.88 && chosenThreads.length >= 2) break;
-    chosenThreads.push(th);
-    activeUsed += u;
-  }
+  // Reserve guaranteed budget for on-stage characters' core facts BEFORE active threads
+  // so 人物核心事实 is never starved when multiple long plot threads are open!
   for (const cf of allCharFacts.slice(0, 5)) {
     const u = estimateUnits(cf.facts.map(f => `${f.label}:${f.value}`).join('\n')) + 20;
-    if (activeUsed + u > activeStateBudget) break;
+    if (activeUsed + u > activeStateBudget * 0.85 && chosenFacts.length >= 2) break;
     chosenFacts.push(cf);
+    activeUsed += u;
+  }
+  let threadUsed = 0;
+  const threadCap = Math.max(Math.floor(activeStateBudget * 0.35), activeStateBudget - activeUsed);
+  for (const th of allActiveThreads.slice(0, 10)) {
+    const u = estimateUnits(`${th.title} ${th.content}`) + 25;
+    if (threadUsed + u > threadCap && chosenThreads.length >= 2) break;
+    chosenThreads.push(th);
+    threadUsed += u;
     activeUsed += u;
   }
 

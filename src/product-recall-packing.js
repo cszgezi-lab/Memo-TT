@@ -68,6 +68,18 @@ export function sceneRecallQuery(messages=[],sceneMessages=[],{narrativeExtracti
   const trusted=rawAt>=0&&!staleAnchor&&!(followingReply&&requestTurn&&!requestTurn.includes(raw));
   const intent=trusted?raw:requestTurn||fallback;
   const source=trusted?'chat_source':requestTurn?'request_before_rules':'request_user';
+  const rawSpeaker=String(sourceUser?.speaker??sourceUser?.name??'').trim();
+  const playerSpeaker=rawSpeaker&&rawSpeaker.length<=48&&!/^(?:user|assistant|system|玩家|用户|我|主角|narrator|旁白)$/iu.test(rawSpeaker)?rawSpeaker:'';
+  const stripSceneMetaBlocks=input=>{
+    let s=narrativeEvidence(withoutPrivateSpeech(String(input??'')))
+      .replace(/<(wave_plan|qj_think|kyoko_note|kyoko1_note|kyoko_director|check_report|combat_options|scene_lookahead|original_node_synopsis|wave_weather|dice_system|system_dice_pool|cultivation_forecast|breakthrough_check|dw_battle_summary|dw_battle_actor|dw_battle_actor_unknown|dw_rpg_recap|ooc|options|summary|status_bar|action_choices|pending_threads|mainline_status|UpdateVariable|JSONPatch|status_current_variable)\b[^>]*>[\s\S]*?<\/\1\s*>/giu,'')
+      .replace(/<(?:wave_plan|qj_think|kyoko_note|kyoko1_note|kyoko_director|check_report|combat_options|scene_lookahead|original_node_synopsis|wave_weather|dice_system|system_dice_pool|cultivation_forecast|breakthrough_check|dw_battle_summary|dw_battle_actor|dw_battle_actor_unknown|dw_rpg_recap|ooc|options|summary|status_bar|action_choices|pending_threads|mainline_status|UpdateVariable|JSONPatch|status_current_variable)\b[^>]*>[\s\S]*$/giu,'')
+      .replace(/^[ \t]*\[Opt\d+:[^\]\r\n]*\][^\r\n]*/gmu,'');
+    if((s.match(/[\u4e00-\u9fff]/gu)??[]).length>=40){
+      s=s.replace(/<(ja|en|jp|ko|wave_original)\b[^>]*>[\s\S]*?<\/\1\s*>/giu,'');
+    }
+    return s.replace(/<[^>]+>/gu,' ').replace(/\s+/gu,' ').trim();
+  };
   const extractPriorScene=prior=>{
     const rawPrior=String(prior?.text??'');
     if(!rawPrior.trim())return {summaryText:'',sceneContext:''};
@@ -81,18 +93,33 @@ export function sceneRecallQuery(messages=[],sceneMessages=[],{narrativeExtracti
         if(projected&&projected.trim())filteredPrior=projected;
       }catch{/* Invalid extraction config must never block recall scene detection. */}
     }
-    const cleanedPrior=narrativeEvidence(withoutPrivateSpeech(filteredPrior))
-      .replace(/<(options|summary|status_bar|action_choices|pending_threads|mainline_status|UpdateVariable|status_current_variable)\b[^>]*>[\s\S]*?<\/\1\s*>/giu,'')
-      .replace(/<(?:options|summary|status_bar|action_choices|pending_threads|mainline_status|UpdateVariable|status_current_variable)\b[^>]*>[\s\S]*$/giu,'')
-      .replace(/^[ \t]*\[Opt\d+:[^\]\r\n]*\][^\r\n]*/gmu,'')
-      .replace(/<[^>]+>/gu,' ')
-      .replace(/\s+/gu,' ')
-      .trim();
+    // Separate <parallel_line> / trailing 【平行线｜...】 subplots BEFORE tail slicing
+    // so off-site parallel scenes cannot crowd out main-scene on-stage characters!
+    const parallelParts=[];
+    let mainRaw=filteredPrior.replace(/<parallel_line\b[^>]*>([\s\S]*?)<\/parallel_line\s*>/giu,(_,inner)=>{
+      parallelParts.push(inner);
+      return ' ';
+    });
+    if(!parallelParts.length){
+      mainRaw=mainRaw.replace(/(?:^|\n)\s*【平行线[｜|][\s\S]*$/u,m=>{
+        parallelParts.push(m);
+        return ' ';
+      });
+    }
+    const cleanedMain=stripSceneMetaBlocks(mainRaw);
+    const cleanedParallel=parallelParts.length?stripSceneMetaBlocks(parallelParts.join('\n')):'';
     const tailLimit=summaryText?Math.max(0,1400-summaryText.length-1):1400;
-    const tailProse=cleanedPrior.slice(-tailLimit);
+    let tailProse='';
+    if(cleanedMain&&cleanedParallel&&tailLimit>0){
+      const mainBudget=Math.max(200,Math.floor(tailLimit*0.76));
+      const parallelBudget=Math.max(80,tailLimit-mainBudget-1);
+      tailProse=`${cleanedMain.slice(-mainBudget)}\n${cleanedParallel.slice(-parallelBudget)}`.trim();
+    }else{
+      tailProse=(cleanedMain||cleanedParallel).slice(-tailLimit);
+    }
     const sceneContext=summaryText && tailProse
       ? `${summaryText}\n${tailProse}`
-      : (summaryText || cleanedPrior.slice(-1400));
+      : (summaryText || tailProse);
     return {summaryText,sceneContext};
   };
   if(!trusted&&!requestTurn){
@@ -103,23 +130,25 @@ export function sceneRecallQuery(messages=[],sceneMessages=[],{narrativeExtracti
     const matchesLiveAssistant=m=>{
       const rawHead=m.text.trim().slice(0,80);
       const cleanHead=narrativeEvidence(m.text).trim().slice(0,80);
+      const storyHead=stripSceneMetaBlocks(m.text).slice(0,80);
       return messages.some(msg=>{
         if(msg?.role!=='assistant')return false;
         const body=text(msg);
         if(rawHead.length>=12&&body.includes(rawHead))return true;
         if(cleanHead.length>=12&&body.includes(cleanHead))return true;
+        if(storyHead.length>=12&&body.replace(/<[^>]+>/gu,' ').replace(/\s+/gu,' ').includes(storyHead))return true;
         return rawHead.length>0&&rawHead.length<12&&body.trim()===rawHead;
       });
     };
     const livePrior=!staleAnchor?sceneMessages.filter(m=>m?.role==='assistant'&&typeof m.text==='string'&&m.text.trim()).findLast(matchesLiveAssistant):null;
     const sceneContext=livePrior?extractPriorScene(livePrior).sceneContext:'';
-    return {intent,context:'',characterContext:'',sceneContext,source};
+    return {intent,context:'',characterContext:'',sceneContext,playerSpeaker,source};
   }
   const prior=(latest?.role==='assistant'&&!trusted?sceneMessages:sceneMessages.slice(0,-1)).filter(m=>m?.role==='assistant').at(-1);
   const continuation=/昨天|前天|上次|刚才|之前|那(?:个|些|两)|这(?:个|些)|继续|接着|帮忙|委托|答应|约定/u.test(intent);
   const {summaryText,sceneContext}=extractPriorScene(prior);
   const context=continuation?summaryText:'';
-  return {intent,context,characterContext:'',sceneContext,source};
+  return {intent,context,characterContext:'',sceneContext,playerSpeaker,source};
 }
 
 const QUOTED_SPEECH_RE=/“[^”]{0,600}”|「[^」]{0,600}」|『[^』]{0,600}』|"[^"]{0,600}"/gu;

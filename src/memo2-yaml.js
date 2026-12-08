@@ -219,6 +219,17 @@ function splitKeyVal(line) {
   return key ? { key, val } : null;
 }
 
+const BOGUS_BLOCK_MARKER_RE = /^(?:\||\|-|\|\+|>|>-|>\+)$/u;
+
+function isValidAttributeKey(key, val = '') {
+  const k = String(key ?? '').trim();
+  if (!k || k.length > 18) return false;
+  if (/[，。！？；、“”「」『』【】（）()\[\]]/u.test(k)) return false;
+  // Guard against unkeyed prose containing timestamps like "12:55" or "16:40"
+  if (/\d{1,2}$/u.test(k) && /^\d{2}(?:\D|$)/u.test(String(val ?? '').trim())) return false;
+  return true;
+}
+
 function parseInlineAttributeMap(raw) {
   const out = {};
   if (!raw) return out;
@@ -226,19 +237,27 @@ function parseInlineAttributeMap(raw) {
     for (const [k, v] of Object.entries(raw)) {
       const ck = trimQuotes(k);
       const cv = trimQuotes(v);
-      if (ck && cv && !/^(?:无|空|null|none)$/i.test(cv)) out[ck] = cv;
+      if (ck && cv && !BOGUS_BLOCK_MARKER_RE.test(cv) && !/^(?:无|空|null|none)$/i.test(cv)) {
+        if (isValidAttributeKey(ck, cv)) out[ck] = cv;
+        else out['阶段状态'] = out['阶段状态'] ? `${out['阶段状态']}；${ck}:${cv}` : `${ck}:${cv}`;
+      }
     }
     return out;
   }
   const s = String(raw).trim();
-  if (!s || /^(?:无|空|null|none|\[\]|\{\}|-)$/i.test(s)) return out;
+  if (!s || BOGUS_BLOCK_MARKER_RE.test(s) || /^(?:无|空|null|none|\[\]|\{\}|-)$/i.test(s)) return out;
   const inner = (s.startsWith('{') && s.endsWith('}')) || (s.startsWith('[') && s.endsWith(']')) ? s.slice(1, -1) : s;
   for (const part of inner.split(/[;；\n]+/u)) {
-    const kv = splitKeyVal(part.trim()) ?? (() => {
-      const eq = part.indexOf('=');
-      return eq > 0 ? { key: trimQuotes(part.slice(0, eq)), val: trimQuotes(part.slice(eq + 1)) } : null;
+    const trimmedPart = part.trim();
+    if (!trimmedPart) continue;
+    const kv = splitKeyVal(trimmedPart) ?? (() => {
+      const eq = trimmedPart.indexOf('=');
+      return eq > 0 ? { key: trimQuotes(trimmedPart.slice(0, eq)), val: trimQuotes(trimmedPart.slice(eq + 1)) } : null;
     })();
-    if (kv && kv.key && kv.val && !/^(?:无|空|null|none)$/i.test(kv.val)) out[kv.key] = trimQuotes(kv.val);
+    if (kv && kv.key && kv.val && !BOGUS_BLOCK_MARKER_RE.test(kv.val) && !/^(?:无|空|null|none)$/i.test(kv.val)) {
+      if (isValidAttributeKey(kv.key, kv.val)) out[kv.key] = trimQuotes(kv.val);
+      else out['阶段状态'] = out['阶段状态'] ? `${out['阶段状态']}；${trimmedPart}` : trimmedPart;
+    }
   }
   return out;
 }
@@ -349,6 +368,8 @@ export function parseMemo2Yaml(rawText) {
   let currentField = null;
   let itemFieldIndent = -1;
   let currentSubObject = null;
+  let attrBlockKey = null;
+  let attrBlockIndent = -1;
   let blockMode = false;
   let blockBaseIndent = -1;
   let matchedSections = 0;
@@ -356,6 +377,8 @@ export function parseMemo2Yaml(rawText) {
   const commitFieldValue = (target, field, rawVal, fieldIndent = -1) => {
     if (!target || !field) return;
     currentSubObject = null;
+    attrBlockKey = null;
+    attrBlockIndent = -1;
     itemFieldIndent = fieldIndent;
     if (rawVal === '|' || rawVal === '|-' || rawVal === '>' || rawVal === '>-') {
       target[field] = '';
@@ -426,6 +449,8 @@ export function parseMemo2Yaml(rawText) {
         currentField = null;
         itemFieldIndent = -1;
         currentSubObject = null;
+        attrBlockKey = null;
+        attrBlockIndent = -1;
         blockMode = false;
         blockBaseIndent = -1;
         if (section === 'macroSummary') {
@@ -473,18 +498,31 @@ export function parseMemo2Yaml(rawText) {
     // 3. List item starter `- ...`
     if (trimmed.startsWith('- ') || trimmed === '-') {
       const afterDash = trimmed.slice(1).trim();
-      // Nested attribute bullet `- 字段: 值` under `属性:`
+      // Nested attribute bullet `- 字段: 值` (or `- 字段: |`) under `属性:`
       if (currentItem && currentField === 'attributes' && (itemFieldIndent < 0 || indent >= itemFieldIndent)) {
         const kv = splitKeyVal(afterDash);
         const isSiblingSectionField = kv && fieldMap?.has(kv.key) && itemFieldIndent >= 0 && indent < itemFieldIndent;
-        if (kv && !isSiblingSectionField) {
+        if (!isSiblingSectionField) {
+          if (/^(?:无|空|\[\]|\{\})$/u.test(afterDash)) continue;
           currentItem.attributes ??= {};
-          if (kv.val && !/^(?:无|空|null|none|\[\]|\{\})$/i.test(kv.val)) {
-            currentItem.attributes[kv.key] = trimQuotes(kv.val);
+          if (kv && isValidAttributeKey(kv.key, kv.val)) {
+            if (BOGUS_BLOCK_MARKER_RE.test(kv.val) || !kv.val) {
+              currentItem.attributes[kv.key] = currentItem.attributes[kv.key] ?? '';
+              attrBlockKey = kv.key;
+              attrBlockIndent = indent;
+            } else if (!/^(?:无|空|null|none|\[\]|\{\})$/i.test(kv.val)) {
+              attrBlockKey = null;
+              attrBlockIndent = -1;
+              currentItem.attributes[kv.key] = trimQuotes(kv.val);
+            }
+          } else if (afterDash) {
+            attrBlockKey = null;
+            attrBlockIndent = -1;
+            const prev = currentItem.attributes['阶段状态'];
+            currentItem.attributes['阶段状态'] = prev ? `${prev}；${trimQuotes(afterDash)}` : trimQuotes(afterDash);
           }
           continue;
         }
-        if (/^(?:无|空|\[\]|\{\})$/u.test(afterDash)) continue;
       }
       // Could be a sub-list element under a list field (e.g. 关键原话 / 关键台词 / 参与人 / 检索线索 / 知情)
       if (currentItem && currentField && (LIST_FIELDS.has(currentField) || OPTIONAL_LIST_FIELDS.has(currentField))) {
@@ -514,6 +552,8 @@ export function parseMemo2Yaml(rawText) {
         currentField = null;
         itemFieldIndent = -1;
         currentSubObject = null;
+        attrBlockKey = null;
+        attrBlockIndent = -1;
         blockMode = false;
         blockBaseIndent = -1;
         if (afterDash) {
@@ -530,14 +570,34 @@ export function parseMemo2Yaml(rawText) {
       }
     }
 
-    // 3b. Nested map lines inside `属性:` or structured `关键台词:` sub-object
+    // 3b. Nested map lines & multiline block scalars inside `属性:` or structured `关键台词:` sub-object
     if (currentItem && currentField === 'attributes' && itemFieldIndent >= 0 && indent > itemFieldIndent) {
+      currentItem.attributes ??= {};
+      if (attrBlockKey && indent > attrBlockIndent) {
+        const prev = currentItem.attributes[attrBlockKey] ?? '';
+        const cleanPiece = trimmed.replace(/^-\s+/, '').trim();
+        if (cleanPiece) {
+          currentItem.attributes[attrBlockKey] = prev ? `${prev}\n${cleanPiece}` : cleanPiece;
+        }
+        continue;
+      }
       const kv = splitKeyVal(trimmed);
-      if (kv && kv.key) {
-        currentItem.attributes ??= {};
-        if (kv.val && !/^(?:无|空|null|none|\[\]|\{\})$/i.test(kv.val)) {
+      if (kv && isValidAttributeKey(kv.key, kv.val)) {
+        if (BOGUS_BLOCK_MARKER_RE.test(kv.val) || !kv.val) {
+          currentItem.attributes[kv.key] = currentItem.attributes[kv.key] ?? '';
+          attrBlockKey = kv.key;
+          attrBlockIndent = indent;
+        } else if (!/^(?:无|空|null|none|\[\]|\{\})$/i.test(kv.val)) {
+          attrBlockKey = null;
+          attrBlockIndent = -1;
           currentItem.attributes[kv.key] = trimQuotes(kv.val);
         }
+        continue;
+      }
+      if (trimmed && !/^(?:无|空|null|none|\[\]|\{\})$/i.test(trimmed)) {
+        const targetKey = attrBlockKey || '阶段状态';
+        const prev = currentItem.attributes[targetKey] ?? '';
+        currentItem.attributes[targetKey] = prev ? `${prev}；${trimQuotes(trimmed)}` : trimQuotes(trimmed);
         continue;
       }
     }
@@ -698,8 +758,10 @@ export function renderRecallYaml({
       ]) {
         if (!v || (Array.isArray(v) && !v.length)) continue;
         if ((k === '关键原话' || k === '演变过程') && Array.isArray(v)) {
+          const cleanList = v.map(q => stripProvenanceFloors(String(q ?? '')).trim()).filter(Boolean);
+          if (!cleanList.length) continue;
           lines.push(`    ${k}:`);
-          for (const q of v) lines.push(`      - ${stripProvenanceFloors(q)}`);
+          for (const q of cleanList) lines.push(`      - ${q}`);
         } else {
           const rendered = yamlField(k, v, 4);
           if (rendered) lines.push(rendered);
@@ -738,8 +800,10 @@ export function renderRecallYaml({
         ]) {
           if (!v || (Array.isArray(v) && !v.length)) continue;
           if ((k === '演变过程' || k === '关键原话') && Array.isArray(v)) {
+            const cleanList = v.map(q => stripProvenanceFloors(String(q ?? '')).trim()).filter(Boolean);
+            if (!cleanList.length) continue;
             lines.push(`      ${k}:`);
-            for (const q of v) lines.push(`        - ${stripProvenanceFloors(q)}`);
+            for (const q of cleanList) lines.push(`        - ${q}`);
           } else {
             const rendered = yamlField(k, v, 6);
             if (rendered) lines.push(rendered);
@@ -784,13 +848,22 @@ export function renderRecallYaml({
       }
     }
     if (characterFacts.length) {
-      lines.push('  人物核心事实:');
+      const personBlocks = [];
       for (const person of characterFacts) {
-        lines.push(`    - 人物: ${stripProvenanceFloors(person.subject)}`);
-        for (const fact of person.facts) {
-          const fLine = yamlField(stripProvenanceFloors(fact.label), fact.value, 6);
-          if (fLine) lines.push(fLine);
+        const factLines = [];
+        for (const fact of person.facts ?? []) {
+          const cleanVal = String(fact?.value ?? '').trim();
+          if (!cleanVal || BOGUS_BLOCK_MARKER_RE.test(cleanVal)) continue;
+          const fLine = yamlField(stripProvenanceFloors(fact.label), cleanVal, 6);
+          if (fLine) factLines.push(fLine);
         }
+        if (factLines.length) {
+          personBlocks.push(`    - 人物: ${stripProvenanceFloors(person.subject)}\n${factLines.join('\n')}`);
+        }
+      }
+      if (personBlocks.length) {
+        lines.push('  人物核心事实:');
+        lines.push(...personBlocks);
       }
     }
     if (epistemicGuards.length) {
@@ -839,8 +912,10 @@ export function renderRecallYaml({
       ]) {
         if (!v || (Array.isArray(v) && !v.length)) continue;
         if (k === '演变过程' && Array.isArray(v)) {
+          const cleanList = v.map(q => stripProvenanceFloors(String(q ?? '')).trim()).filter(Boolean);
+          if (!cleanList.length) continue;
           lines.push('    演变过程:');
-          for (const q of v) lines.push(`      - ${stripProvenanceFloors(q)}`);
+          for (const q of cleanList) lines.push(`      - ${q}`);
         } else {
           const rendered = yamlField(k, v, 4);
           if (rendered) lines.push(rendered);

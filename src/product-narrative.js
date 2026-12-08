@@ -25,6 +25,14 @@ export function recordTitle(card) {
 }
 export function sourceFloors(card) {
   const floors=Array.isArray(card.sourceFloors)?[...card.sourceFloors]:[];
+  if(Array.isArray(card.floorSpans)){
+    for(const sp of card.floorSpans){
+      if(Array.isArray(sp)&&sp.length>=2&&Number.isSafeInteger(sp[0])&&Number.isSafeInteger(sp[1])&&sp[0]>=0&&sp[1]>=sp[0]){
+        const cap=Math.min(sp[1],sp[0]+500);
+        for(let f=sp[0];f<=cap;f++)floors.push(f);
+      }
+    }
+  }
   if(Number.isSafeInteger(card.floorIndex))floors.push(card.floorIndex);
   // Older TT host locators included the absolute floor; arbitrary IDs don't.
   for(const ref of card.sourceRefs??[]){const m=/^message:(\d+):[a-f\d]+$/i.exec(ref.sourceId??'');if(m)floors.push(Number(m[1]));}

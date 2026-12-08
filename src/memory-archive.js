@@ -107,6 +107,47 @@ function validateArchive(input){
  return input;
 }
 
+function toCompactSpans(floors=[]){
+ const sorted=[...new Set((Array.isArray(floors)?floors:[]).filter(n=>Number.isSafeInteger(n)&&n>=0))].sort((a,b)=>a-b);
+ if(!sorted.length)return [];
+ const spans=[];let lo=sorted[0],hi=sorted[0];
+ for(let i=1;i<sorted.length;i++){if(sorted[i]<=hi+1)hi=sorted[i];else{spans.push([lo,hi]);lo=sorted[i];hi=sorted[i];}}
+ spans.push([lo,hi]);return spans;
+}
+function slimMemo2ChunkRecords(chunk,liveById){
+ const out={...chunk};
+ const cats=['events','awarenessChanges','entityFactChanges','relationshipChanges','personaChanges','commitmentChanges','performanceHints','summaryView'];
+ const refKey=r=>`${r?.sourceId??''}\0${r?.fragmentId??''}`;
+ for(const cat of cats){
+  if(!Array.isArray(chunk?.[cat]))continue;
+  out[cat]=chunk[cat].map(r=>{
+   if(!r||r.memo2Version!==2||!Array.isArray(r.sourceRefs)||r.sourceRefs.length<=4)return r;
+   const origFloors=Array.isArray(r.sourceFloors)&&r.sourceFloors.length
+    ?[...new Set(r.sourceFloors.filter(n=>Number.isSafeInteger(n)&&n>=0))].sort((a,b)=>a-b)
+    :[...new Set(r.sourceRefs.map(ref=>liveById.get(ref?.sourceId)?.index).filter(n=>Number.isSafeInteger(n)&&n>=0))].sort((a,b)=>a-b);
+   const floorSpans=Array.isArray(r.floorSpans)&&r.floorSpans.length?r.floorSpans:toCompactSpans(origFloors);
+   const keepKeys=new Set([refKey(r.sourceRefs[0]),refKey(r.sourceRefs.at(-1))]);
+   if(r.originalSource?.sourceId){
+    const hit=r.sourceRefs.find(ref=>ref?.sourceId===r.originalSource.sourceId);
+    if(hit)keepKeys.add(refKey(hit));
+   }
+   for(const q of Array.isArray(r.keyDialogues)?r.keyDialogues:[]){
+    for(const qr of Array.isArray(q?.sourceRefs)?q.sourceRefs:[])if(qr?.sourceId)keepKeys.add(refKey(qr));
+   }
+   const nextRefs=r.sourceRefs.filter(ref=>ref?.sourceId&&keepKeys.has(refKey(ref)));
+   const nextFloors=[...new Set(nextRefs.map(ref=>liveById.get(ref?.sourceId)?.index).filter(n=>Number.isSafeInteger(n)&&n>=0))].sort((a,b)=>a-b);
+   return {
+    ...r,
+    sourceRefs:nextRefs.length?nextRefs:[r.sourceRefs[0],r.sourceRefs.at(-1)],
+    ...(nextFloors.length?{sourceFloors:nextFloors}:origFloors.length?{sourceFloors:[origFloors[0],origFloors.at(-1)]}:{}),
+    ...(floorSpans.length?{floorSpans}:{}),
+    ...(origFloors.length&&!Array.isArray(r.floorRange)?{floorRange:[origFloors[0],origFloors.at(-1)]}:{}),
+   };
+  });
+ }
+ return out;
+}
+
 async function pruneArchiveDocuments(docs,scope,sourceRows,view,check){
  const byAddr=new Map(docs.map(d=>[addressKey(d),clone(d)])),liveById=new Map(sourceRows.map(s=>[s.id,s]));
  const ptrKey=memoryPointer(scope),ptrEntry=byAddr.get(addressKey({namespace:MEMORY,key:ptrKey}));
@@ -154,7 +195,7 @@ async function pruneArchiveDocuments(docs,scope,sourceRows,view,check){
    if(seenAliases.get(from)===to)continue;
    trimmedIdMap[from]=to;seenAliases.set(from,to);
   }
-  const nextChunk={...chunk,idMap:trimmedIdMap},nextSha=await sha256Async(nextChunk);
+  const nextChunk=slimMemo2ChunkRecords({...chunk,idMap:trimmedIdMap},liveById),nextSha=await sha256Async(nextChunk);
   byAddr.set(addressKey({namespace:MEMORY,key:ref.key}),{namespace:MEMORY,key:ref.key,value:nextChunk});
   nextChunkRefs.push({...ref,sha256:nextSha});
   keptMemoryKeys.add(ref.key);
