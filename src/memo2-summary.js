@@ -9,6 +9,8 @@
 
 import { activeModules } from './product-custom-modules.js';
 import { renderSummaryStateSnapshot, parseInlineList } from './memo2-yaml.js';
+import { PERSONA_ROLES } from './persona-casting.js';
+import { analyzeCharacterAutoRoles } from './character-role-analyzer.js';
 import { DIY_UPDATE_MODE_LABELS, isTerminalThreadState, extractKnownBy, consolidateEvolvingEvents, cleanLegacyCharacterFacts } from './memo2-schema.js';
 import { sourceFloors, narrativeText, recordTitle } from './product-narrative.js';
 import { foldName } from './persona-identity.js';
@@ -169,8 +171,8 @@ export const MEMO2_SUMMARY_SYSTEM_PROMPT = `你是中文剧情记忆整理员。
    字段：目标事件（填编号如 E1 或原标题）、标题、状态（进行中 / 已完结 / 已取消）、时间、地点、参与人、检索线索、演变过程（列表，按先后简述关键节点）、经过（合并后的完整叙事与最新进展）、关键原话（可选）、知情人（实际知晓该事件的人物名单，公开场合写 [公开]）、信息差（谁不知情或误以为什么，无则留空）、依据楼层（本批相关楼层，如 588-600）。
 2. 新增事件（本批新发生的独立事件）：
    字段：标题、状态（进行中 / 已完结）、时间、地点、参与人、检索线索（4–8 个专有名词、物品/技术/组织/地点与上位概念词）、演变过程（列表）、经过（写清起因、过程、条件与结果）、关键原话（可选）、知情人、信息差（选填）、依据楼层。
-3. 人物更新（仅列出本批有实质信息新增或阶段转变的角色；一次性路人或纯职务称呼如值班员、服务员不列入；无变化写 []）：
-   字段：姓名、定位（选填：主角 / 重要配角 / 配角 / 客串）、属性（键值映射，更新已有属性时沿用快照中的原字段名覆盖；记录有持续意义的身份、能力/技能、重要持有物、大额资产变动与阶段状态，跳过日常零碎花销与瞬时战斗数值）、人设变化（选填，对特定对象或处境的明显态度/立场转变）、心迹（选填，仅在正文明确描写内心想法或自白时记录）、关键台词（选填，列表项含 对谁 / 原话 / 语境，原话复制引号内原文）、依据楼层。
+3. 人物更新（列出本批有实质信息新增或阶段转变的角色；一次性无名路人或纯职务称呼如值班员、服务员不列入；无变化写 []）：
+   字段：姓名、定位（主角 / 主要角色 / 配角 / 客串 / 龙套，结合该人物截至本批的戏份比重填写，快照标有用户锁定时沿用原定位）、属性（键值映射，更新已有属性时沿用快照中的原字段名覆盖；记录有持续意义的身份、能力/技能、重要持有物、大额资产变动与阶段状态，跳过日常零碎花销与瞬时战斗数值）、人设变化（选填，对特定对象或处境的明显态度/立场转变）、心迹（选填，仅在正文明确描写内心想法或自白时记录）、关键台词（选填，列表项含 对谁 / 原话 / 语境，原话复制引号内原文）、依据楼层。
 4. 关系演变（仅记录跨阶段的明显转变；无明显转变写 []）：
    字段：双方、依据楼层、时间、阶段、变化、知情人。
 5. 长期伏笔（跨章节的重要约定、秘密、长期目标、未解悬念；对照快照更新已有伏笔的推进/完结/取消状态；无变化写 []）：
@@ -396,7 +398,7 @@ export function buildExistingEventIndex(records = {}, sourceMessages = [], dicti
  * routine summary model so it can close threads, evolve relationships, and
  * accurately update DIY fields even at 2,000-3,000 floors.
  */
-export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], customModules = [], dictionary = null, { starredFloors = [], existingEventIndex = null } = {}) {
+export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], customModules = [], dictionary = null, { starredFloors = [], existingEventIndex = null, castingOverrides = {} } = {}) {
   const sourceBlob = (sourceMessages ?? []).map(m => String(m?.text ?? '')).join('\n');
   const batchFloors = (sourceMessages ?? []).map(m => m?.index).filter(Number.isInteger);
   const minBatchFloor = batchFloors.length ? Math.min(...batchFloors) : Infinity;
@@ -533,7 +535,8 @@ export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], cus
     }
   }
 
-  // 5. Existing character core attributes for mentioned actors (keeps field names stable for overwriting)
+  // 5. Existing character core attributes for mentioned actors (prioritized by 5-tier role weight!)
+  const roleAnalysis = analyzeCharacterAutoRoles(records, { dictionary, castingOverrides });
   const rawCharFacts = Array.isArray(records.entityFactChanges) ? records.entityFactChanges : [];
   const charFactBuckets = new Map();
   for (const f of rawCharFacts) {
@@ -542,15 +545,31 @@ export function buildSummaryStateSnapshot(records = {}, sourceMessages = [], cus
     if (!subj || subj === '全局') continue;
     const key = foldName(subj);
     if (!key || (mentionedPeople.size && !mentionedPeople.has(key))) continue;
-    if (!charFactBuckets.has(key)) charFactBuckets.set(key, { subject: subj, rows: [], lastFloor: -1 });
+    if (!charFactBuckets.has(key)) {
+      const rInfo = roleAnalysis.get(key);
+      charFactBuckets.set(key, {
+        subject: subj,
+        rows: [],
+        lastFloor: -1,
+        weight: rInfo?.weight ?? 2,
+        roleLabel: rInfo?.role && PERSONA_ROLES[rInfo.role] && rInfo.role !== 'unknown'
+          ? `${PERSONA_ROLES[rInfo.role]}${rInfo.manualLocked ? '（用户锁定）' : ''}`
+          : '',
+      });
+    }
     const bucket = charFactBuckets.get(key);
     bucket.rows.push(f);
     bucket.lastFloor = Math.max(bucket.lastFloor, ...sourceFloors(f));
   }
   const existingCharacterFacts = [...charFactBuckets.values()]
-    .sort((a, b) => b.lastFloor - a.lastFloor)
+    .filter(b => b.weight >= 2)
+    .sort((a, b) => b.weight - a.weight || b.lastFloor - a.lastFloor)
     .slice(0, 8)
-    .map(b => ({ subject: b.subject, facts: cleanLegacyCharacterFacts(b.rows, { limit: 6 }) }))
+    .map(b => ({
+      subject: b.subject,
+      roleLabel: b.roleLabel,
+      facts: cleanLegacyCharacterFacts(b.rows, { limit: b.weight >= 4 ? 6 : 4 }),
+    }))
     .filter(b => b.facts.length > 0);
 
   // 6. Compact historical event quick-reference (≤ 12 relevant prior events with internal floor tags)

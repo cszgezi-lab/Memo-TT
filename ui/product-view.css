@@ -469,6 +469,7 @@
 :root .memo-casting-core{background:#dff1ef;color:#215d57;border-color:#95c7c0}
 :root .memo-casting-support{background:#e2edfa;color:#2b5282;border-color:#a1badb}
 :root .memo-casting-guest{background:#f4eee1;color:#755d2f;border-color:#cebe9b}
+:root .memo-casting-mob{background:#ece9e4;color:#6e655a;border-color:#c9c1b5}
 
 /* 标签规则沿用宿主明暗主题，避免浅色卡片与深色主题文字叠在一起。 */
 #memo-product-shell .memo-ext-row{display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--memo-surface);border:1px solid var(--memo-border);border-radius:8px;cursor:pointer;color:inherit}
@@ -810,10 +811,13 @@
 #memo-product-shell .memo-person-card-role.memo-casting-core{background:#2d3d3c;border-color:#84bfb588;color:#d6f0eb}
 #memo-product-shell .memo-person-card-role.memo-casting-support{background:#2b3545;border-color:#89a7cf77;color:#d7e5f7}
 #memo-product-shell .memo-person-card-role.memo-casting-guest{background:#302826;border-color:#9e896955;color:#bfa989}
+#memo-product-shell .memo-person-card-role.memo-casting-mob{background:#262124;border-color:#7d6e5d44;color:#9e8d76}
 #memo-product-shell .memo-quick-casting{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
 #memo-product-shell .memo-casting-pill{min-height:30px;padding:4px 11px;border:1px solid #a6854a4a;border-radius:999px;background:#271e26;color:#c9b291;font:12px/1.35 system-ui,sans-serif;cursor:pointer;transition:background .12s ease,border-color .12s ease,color .12s ease}
 #memo-product-shell .memo-casting-pill:hover{border-color:#d4b47a99;color:#efe0c4}
 #memo-product-shell .memo-casting-pill.is-active{background:#523442;border-color:#dfb978cc;color:#f7e5c6;font-weight:600}
+#memo-product-shell .memo-casting-pill-reset{background:transparent;border-style:dashed;color:#b89e7a}
+#memo-product-shell .memo-casting-mode-hint{margin:6px 0 0;font:11px/1.5 system-ui,sans-serif;color:#a89171}
 #memo-product-shell .memo-people-minor-drawer{margin-top:20px;border:1px solid #a5844a36;border-radius:11px;background:#231b2288;overflow:hidden}
 #memo-product-shell .memo-people-minor-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:12px 16px;list-style:none;cursor:pointer;color:#cfb894;font:500 13px/1.5 system-ui,"Microsoft YaHei UI",sans-serif}
 #memo-product-shell .memo-people-minor-summary::-webkit-details-marker{display:none}

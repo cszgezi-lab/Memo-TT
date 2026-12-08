@@ -5,7 +5,8 @@ import { characterKeepsakes } from '../src/character-journal.js';
 import { characterRecordSubjects, explicitSubjectNames, factKey, factValue, cashUnit, attributeFieldGroups } from '../src/product-person-profiles.js';
 import { sourceLabel, recordTitle, epistemicLabel } from '../src/product-narrative.js';
 import { esc } from '../src/product-settings-ui.js';
-import {PERSONA_GENDERS,PERSONA_ROLES,personaCasting,personaCastingLabel,personaAttentionWeight,applyPersonaCasting,editPersonaCasting} from '../src/persona-casting.js';
+import {PERSONA_GENDERS,PERSONA_ROLES,personaCasting,personaCastingLabel,personaAttentionWeight,characterMemoryWeight,applyPersonaCasting,editPersonaCasting} from '../src/persona-casting.js';
+import {analyzeCharacterAutoRoles} from '../src/character-role-analyzer.js';
 import {markMemoryStates} from '../src/memory-current-state.js';
 import {consolidateEvolvingEvents} from '../src/memo2-schema.js';
 import {sha256,makeId} from '../src/utils.js';
@@ -13,7 +14,10 @@ import { createPersonAvatarStore } from './product-person-avatars.js';
 
 const PAGE_SIZE = 6;
 const nameKey = name => foldName(name).trim();
-const namesOf = value => explicitSubjectNames(value).filter(n => !/^(我|你|他|她|它|我们|你们|他们|她们|i|you|he|she|they)$/i.test(n));
+const namesOf = value => explicitSubjectNames(value)
+  .flatMap(s => String(s ?? '').split(/\s*[、，]\s*/u))
+  .map(s => s.trim())
+  .filter(n => n && !/^(我|你|他|她|它|我们|你们|他们|她们|众人|全员|公开|所有人|大家|i|you|he|she|they)$/i.test(n));
 const preview = (value, limit = 280) => {
   const text = String(value ?? '');
   return esc(text.length > limit ? `${text.slice(0, limit)}…` : text);
@@ -39,7 +43,8 @@ export function relationshipThreads(rows = [], resolve = nameKey) {
 export function isMinorPasserby(group) {
   const role = group?.casting?.role ?? 'unknown';
   if (group?.casting?.playerControlled || ['lead', 'core', 'support'].includes(role)) return false;
-  if (role === 'guest') return true;
+  if (role === 'mob') return true;
+  if (role === 'guest' && group?.casting?.manual?.role) return true;
   if ((group?.profiles?.length ?? 0) > 0 || (group?.userDirectives?.length ?? 0) > 0) return false;
   const gKey = nameKey(group?.name ?? '');
   const ownDialogueCount = (group?.dialogues ?? []).filter(d => nameKey(d?.subject ?? '') === gKey).length;
@@ -52,12 +57,7 @@ export function isMinorPasserby(group) {
 }
 
 function personRoleTier(group) {
-  const c = group?.casting ?? {};
-  if (c.playerControlled || c.role === 'lead') return 5;
-  if (c.role === 'core') return 4;
-  if (c.role === 'support') return 3;
-  if (c.role === 'guest' || group?.isMinor) return 1;
-  return 2;
+  return characterMemoryWeight(group?.casting);
 }
 
 function personRichnessScore(group) {
@@ -161,22 +161,35 @@ export function peopleGroups(snapshot = {}) {
     attach(names, 'dialogues', row);
     attach(names, 'records', row.record);
   }
+  const autoRoles = analyzeCharacterAutoRoles(cards, {
+    dictionary,
+    castingOverrides: snapshot.dynamicPersona?.castingOverrides ?? {},
+    playerName: snapshot.playerName ?? '',
+  });
   return [...groups.values()].map(group => {
     const attributeFields=attributeFieldGroups(group.facts,group.name);
+    const gKey=nameKey(group.name);
+    const autoInfo=autoRoles.get(gKey);
+    const savedAuto=snapshot.dynamicPersona?.autoCastings?.[gKey];
     let casting=personaCasting(applyPersonaCasting({name:group.name,casting:group.profiles[0]?.casting},snapshot.dynamicPersona?.castingOverrides).casting);
-    if(!casting.manual?.role && casting.role==='unknown'){
-      const inferredRow=newestFirst(group.records).find(r=>typeof r?.inferredRole==='string'&&Object.hasOwn(PERSONA_ROLES,r.inferredRole)&&r.inferredRole!=='unknown');
-      if(inferredRow)casting={...casting,role:inferredRow.inferredRole};
+    const autoRole=autoInfo?.autoRole??savedAuto?.role??(attributeFields.length>0||group.relationships.length>0?'support':'mob');
+    if(!casting.manual?.role){
+      casting={...casting,role:autoRole};
     }
-    const userDirectives=Object.hasOwn(snapshot.dynamicPersona?.directiveOverrides??{},nameKey(group.name))?snapshot.dynamicPersona.directiveOverrides[nameKey(group.name)]:group.profiles[0]?.userDirectives??[];
+    if(!casting.manual?.playerControlled&&autoInfo?.playerControlled){
+      casting={...casting,playerControlled:true};
+    }
+    const userDirectives=Object.hasOwn(snapshot.dynamicPersona?.directiveOverrides??{},gKey)?snapshot.dynamicPersona.directiveOverrides[gKey]:group.profiles[0]?.userDirectives??[];
     const profilesProjected=currentPersonaProfiles(group.profiles, settings.dynamicPersonaMvuMode);
     const relThreads=relationshipThreads(group.relationships, name => identity.resolve(name)?.key ?? nameKey(name));
     const latestFloor=Math.max(-1,...(group.records??[]).map(floorOf));
     const enriched={
     ...group,
     casting,
+    autoRole,
+    roleWeight: characterMemoryWeight(casting),
     userDirectives,
-    indexWords:(dictionary.entries??[]).find(e=>nameKey(e.name)===nameKey(group.name))?.indexWords??[],
+    indexWords:(dictionary.entries??[]).find(e=>nameKey(e.name)===gKey)?.indexWords??[],
     profileSources: group.profiles,
     profiles: profilesProjected,
     attributeFields, fieldCount: attributeFields.length,
@@ -224,7 +237,7 @@ export function personCardHTML(group, avatar = '') {
   const stats = metaParts.join(' · ') || '暂无详细属性';
   const roleBadgeClass = casting.role !== 'unknown' ? ` memo-casting-${casting.role}` : '';
   return `<button type="button" class="memo-person-card" data-people-key="${esc(group.key)}" aria-label="查看${esc(group.name)}的人物档案">
-    ${personAvatarHTML(group, avatar)}<span class="memo-person-card-content"><strong class="memo-person-card-title">${esc(group.name)}</strong><span class="memo-person-card-role${roleBadgeClass}">${esc(group.ambiguous ? '称呼待归属' : personaCastingLabel(casting))}</span><span class="memo-person-card-meta">${esc(stats)}</span></span><span class="memo-person-card-caret" aria-hidden="true">›</span>
+    ${personAvatarHTML(group, avatar)}<span class="memo-person-card-content"><strong class="memo-person-card-title">${esc(group.name)}</strong><span class="memo-person-card-role${roleBadgeClass}">${esc(group.ambiguous ? '称呼待归属' : personaCastingLabel(casting, { showWeight: true }))}</span><span class="memo-person-card-meta">${esc(stats)}</span></span><span class="memo-person-card-caret" aria-hidden="true">›</span>
   </button>`;
 }
 
@@ -369,7 +382,7 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
     source: `${sourceText(r.record)}${r.data.provenance === 'user_authored' ? ' · 用户编写，非核对原话' : ''}`, category: 'dialogue', id: r.id, clamp: 3,
   })}${editing === r.id ? personEntryEditor(r, 'dialogue') : ''}`).join('');
   const stats = `${group.fieldCount} 项属性 · 关系 ${relationThreads.length} 组${(group.relationships?.length ?? 0) > relationThreads.length ? `（${group.relationships.length} 条历程）` : ''} · 约定 ${currentCommitments.length} 项 · 人设变化 ${group.personaChanges?.length ?? 0} · 心迹 ${group.diaries.length} · 台词 ${group.dialogues.length}`;
-  const castingHTML = !group.ambiguous ? `<details data-people-casting="${esc(profileId||group.name)}"><summary><span class="memo-casting-badge memo-casting-${casting.role}">${esc(personaCastingLabel(casting))}</span> · 调整定位</summary><div class="memo-grid"><label>性别<select data-casting-gender>${options(PERSONA_GENDERS,casting.gender)}</select></label><label>剧情定位<select data-casting-role>${options(PERSONA_ROLES,casting.role)}</select></label></div><label><input type="checkbox" data-casting-player${casting.playerControlled?' checked':''}>由玩家扮演（降低补充材料份额）</label><p class="memo-help">当前记录关注权重 ${personaAttentionWeight(casting)}：主角4、重要配角3、配角2、客串1；玩家角色1。影响主更新检查顺序与补充材料份额，不漏掉低权重人物的重大变化；性别不影响权重。</p><button type="button" data-casting-save>保存定位</button></details>` : '';
+  const castingHTML = !group.ambiguous ? `<details data-people-casting="${esc(profileId||group.name)}"><summary><span class="memo-casting-badge memo-casting-${casting.role}">${esc(personaCastingLabel(casting,{showWeight:true}))}</span> · 调整性别与定位</summary><div class="memo-grid"><label>性别<select data-casting-gender>${options(PERSONA_GENDERS,casting.gender)}</select></label><label>剧情定位<select data-casting-role>${options(PERSONA_ROLES,casting.role)}</select></label></div><label><input type="checkbox" data-casting-player${casting.playerControlled?' checked':''}>由玩家扮演</label><p class="memo-help">当前记忆与召回权重 ${characterMemoryWeight(casting)}（人设材料权重 ${personaAttentionWeight(casting)}）：主角5、主要角色4、配角3、客串2、龙套1。未手动锁定时随每批总结自动分析演进；手动保存后永久以你的设定为准。</p><button type="button" data-casting-save>保存定位</button></details>` : '';
   const avatarHTML = `<div class="memo-person-photo-controls"><input type="file" data-people-avatar-file accept="image/png,image/jpeg,image/webp" hidden${group.ambiguous ? ' disabled' : ''}><button type="button" data-people-avatar-upload${group.ambiguous ? ' disabled' : ''}>${avatar ? '更换头像' : '上传头像'}</button>${avatar ? '<button type="button" data-people-avatar-remove>移除头像</button>' : ''}<p class="memo-help">头像仅保存在本设备，不发送给模型。未上传时显示名字首字。</p></div>`;
   const basic = `<label>姓名<input data-people-name maxlength="120" value="${esc(group.name)}"${group.ambiguous?' disabled':''}></label><button type="button" data-people-save-name${group.ambiguous?' disabled':''}>保存姓名</button>${avatarHTML}${group.aliases.length ? `<p class="memo-help">别称：${esc(group.aliases.join('、'))}</p>` : ''}${castingHTML}`;
   const persona = `<div class="memo-persona-block" data-people-persona-block>${profile?.composition?.changeCheck ? `<p class="memo-help" data-persona-change-check>${esc(personaUnapplied ? '保留原有可用内容；未应用的历史改动可在档案来源中展开查看。正常更新会自动保存，无需逐条批准。' : '人设已自动更新并保存'+(profile.composition.changeCheck.status==='uncertain'?'；部分解释仍有不确定性。':'。'))}</p>` : ''}${fieldGroup('动态人设', group.profiles.length, profileRows, '还没有动态人设档案。', { category: 'dynamic-persona' })}${fieldGroup('人设变化', group.personaChanges?.length ?? 0, personRows(group.personaChanges ?? [], 'personaChanges'), '还没有人设变化。', { category: 'personaChanges', add: 'persona' })}${reviewRows||archived ? `<details class="memo-card"><summary>人设整理建议与历史</summary>${reviewRows}${archived ? `<details><summary>已移入历史</summary>${archived}</details>` : ''}</details>` : ''}<div class="memo-actions">${openButton(group, 'dynamic-persona', '全部档案', profileId)}</div></div>`;
@@ -384,14 +397,18 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
     const rows=cards.filter(c=>c.customModuleId===m.id&&c.fieldId===f.id&&[group.name,...group.aliases].some(n=>nameKey(n)===nameKey(c.entity??c.entityId??m.subject)));
     return `<section class="memo-field-group"><header><span>${esc(f.label)}</span>${m.mode==='manual'?`<button type="button" data-people-module-value="${esc(m.id)}" data-module-field="${esc(f.id)}">新增</button>`:''}</header>${rows.map(c=>`<p>${esc(recordDescription(c))}</p>`).join('')||'<p class="memo-help">暂无记录。</p>'}</section>`;
   }).join(''))).join('');
+  const isManualRole = Boolean(casting.manual?.role);
+  const weightVal = characterMemoryWeight(casting);
   const quickCastingHTML = !group.ambiguous
     ? `<div class="memo-quick-casting" data-quick-casting aria-label="快速角色定位">${
-        [['lead', '主角'], ['core', '重要配角'], ['support', '配角'], ['guest', '客串']]
+        [['lead', '主角 · 5'], ['core', '主要角色 · 4'], ['support', '配角 · 3'], ['guest', '客串 · 2'], ['mob', '龙套 · 1']]
           .map(([rKey, rLabel]) => `<button type="button" class="memo-casting-pill${casting.role === rKey ? ' is-active' : ''}" data-quick-role="${rKey}" aria-pressed="${casting.role === rKey}">${rLabel}</button>`)
           .join('')
-      }<button type="button" class="memo-casting-pill${casting.playerControlled ? ' is-active' : ''}" data-quick-player aria-pressed="${casting.playerControlled}">玩家扮演</button></div>`
+      }<button type="button" class="memo-casting-pill${casting.playerControlled ? ' is-active' : ''}" data-quick-player aria-pressed="${casting.playerControlled}">玩家扮演</button>${
+        isManualRole ? `<button type="button" class="memo-casting-pill memo-casting-pill-reset" data-quick-role-auto title="解除手动锁定，恢复随总结自动更新定位">恢复自动</button>` : ''
+      }</div><p class="memo-casting-mode-hint">${isManualRole ? `已手动锁定（权重 ${weightVal} · 后续总结不会覆盖）` : `自动分析定位（权重 ${weightVal} · 随每批总结自动更新，点击上方胶囊可手动锁定）`}</p>`
     : '';
-  return `<div class="memo-person-detail-head"><button type="button" data-people-back>返回人物</button><div class="memo-person-identity">${personAvatarHTML(group, avatar)}<div><h4 data-people-title tabindex="-1">${esc(group.name)}</h4><p class="memo-help">${esc(personaCastingLabel(casting))}</p>${quickCastingHTML}</div></div><p class="memo-person-detail-stats memo-help">${esc(stats)}</p></div><div class="memo-person-categories">
+  return `<div class="memo-person-detail-head"><button type="button" data-people-back>返回人物</button><div class="memo-person-identity">${personAvatarHTML(group, avatar)}<div><h4 data-people-title tabindex="-1">${esc(group.name)}</h4><p class="memo-help">${esc(personaCastingLabel(casting, { showWeight: true }))}</p>${quickCastingHTML}</div></div><p class="memo-person-detail-stats memo-help">${esc(stats)}</p></div><div class="memo-person-categories">
     ${personCategory('basic', '基本资料', '姓名、头像与定位', basic)}
     ${personCategory('emphasis', '强调', emphasis.length?`${emphasis.length} 条`:'未设置', emphasisHTML||'<p class="memo-help">请先确认此称呼对应的人物。</p>')}
     ${personCategory('attributes', '人物属性', `${group.fieldCount} 项属性`, fieldGroup('属性',group.fieldCount,factRows,'还没有属性记录。',{category:'entityFactChanges',add:'attribute'}))}
@@ -432,7 +449,11 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
   function applyOptimisticCasting(group, patch) {
     if (!group || group.ambiguous) return;
     const nextCasting = editPersonaCasting(group.casting, patch);
+    if (!nextCasting.manual?.role) {
+      nextCasting.role = group.autoRole || 'support';
+    }
     group.casting = nextCasting;
+    group.roleWeight = characterMemoryWeight(nextCasting);
     group.isMinor = isMinorPasserby(group);
     groups.sort(comparePeopleGroups);
     rendered = '';
@@ -459,7 +480,7 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
     if (!groups.some(g => g.key === selected)) selected = '';
     const group = groups.find(g => g.key === selected);
     $('[data-people-count]').textContent = totalMinorCount > 0
-      ? `${totalMainCount} 位主要角色 · ${totalMinorCount} 位客串已收纳`
+      ? `${totalMainCount} 位常驻角色 · ${totalMinorCount} 位客串与龙套已收纳`
       : `${groups.length} 位人物`;
 
     let mainVisible = [];
@@ -468,6 +489,8 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
       mainVisible = allMatched.filter(g => g.casting?.playerControlled || ['lead', 'core'].includes(g.casting?.role));
     } else if (roleFilter === 'support') {
       mainVisible = allMatched.filter(g => !g.isMinor && !g.casting?.playerControlled && !['lead', 'core'].includes(g.casting?.role));
+    } else if (roleFilter === 'minor') {
+      mainVisible = allMatched.filter(g => g.isMinor || ['guest', 'mob'].includes(g.casting?.role));
     } else {
       mainVisible = allMatched.filter(g => !g.isMinor);
       minorVisible = allMatched.filter(g => g.isMinor);
@@ -475,9 +498,10 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
 
     const filterChipsMarkup = groups.length > 0
       ? [
-          ['active', `主要角色 (${totalMainCount})`],
-          ['core', `主角·重要 (${coreCount})`],
+          ['active', `主要与配角 (${totalMainCount})`],
+          ['core', `主角·主要 (${coreCount})`],
           ['support', `配角 (${supportCount})`],
+          ['minor', `客串·龙套 (${totalMinorCount})`],
         ].map(([fKey, fLabel]) => `<button type="button" class="memo-role-filter-chip${roleFilter === fKey ? ' is-active' : ''}" data-people-role-filter="${fKey}" aria-pressed="${roleFilter === fKey}">${esc(fLabel)}</button>`).join('')
       : '';
 
@@ -485,11 +509,11 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
     const searchMarkup = `<div class="memo-people-toolbar"><input type="search" data-people-search placeholder="搜角色" aria-label="查找人物" autocomplete="off" value="${esc(query)}"><button type="button" data-people-add="person">新角色</button></div>`;
     const cardsMarkup = mainVisible.map(g => personCardHTML(g, avatarStore.read(avatarScope, g))).join('')
       || (minorVisible.length && query.trim()
-        ? `<p class="memo-person-empty">主要角色中无匹配项，已在下方客串折叠区找到 ${minorVisible.length} 位角色。</p>`
+        ? `<p class="memo-person-empty">常驻角色中无匹配项，已在下方客串与龙套折叠区找到 ${minorVisible.length} 位角色。</p>`
         : `<p class="memo-person-empty">${groups.length ? (roleFilter !== 'active' ? '当前定位分类下还没有角色，点击角色详情顶部的定位胶囊即可归类。' : '没有匹配的角色，试试其他姓名或别称。') : '还没有人物。整理一段聊天后会自动出现，也可以直接新建一个角色。'}</p>`);
     const shouldOpenMinor = minorOpen || (Boolean(query.trim()) && minorVisible.length > 0 && mainVisible.length === 0);
     const minorMarkup = minorVisible.length
-      ? `<details class="memo-people-minor-drawer" data-people-minor-drawer${shouldOpenMinor ? ' open' : ''}><summary class="memo-people-minor-summary"><span>客串与单次提及角色</span><small>${minorVisible.length} 位 · 默认收纳，点击展开</small></summary><div class="memo-person-grid memo-person-grid-minor">${minorVisible.map(g => personCardHTML(g, avatarStore.read(avatarScope, g))).join('')}</div></details>`
+      ? `<details class="memo-people-minor-drawer" data-people-minor-drawer${shouldOpenMinor ? ' open' : ''}><summary class="memo-people-minor-summary"><span>客串与龙套角色</span><small>${minorVisible.length} 位（权重 1–2）· 默认收纳，点击展开</small></summary><div class="memo-person-grid memo-person-grid-minor">${minorVisible.map(g => personCardHTML(g, avatarStore.read(avatarScope, g))).join('')}</div></details>`
       : '';
     const stripMarkup = searchMarkup + filterChipsMarkup + cardsMarkup + minorMarkup;
     if (strip && rebuildStrip && stripStamp !== stripMarkup) {
@@ -653,8 +677,18 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
       const group = groups.find(g => g.key === selected);
       if (group && !group.ambiguous) {
         const clickedRole = button.dataset.quickRole;
-        const nextRole = group.casting?.role === clickedRole ? 'unknown' : clickedRole;
-        applyOptimisticCasting(group, { role: nextRole });
+        if (group.casting?.manual?.role && group.casting?.role === clickedRole) {
+          applyOptimisticCasting(group, { resetManualRole: true, autoRole: group.autoRole || 'unknown' });
+        } else {
+          applyOptimisticCasting(group, { role: clickedRole });
+        }
+      }
+      return;
+    }
+    if (button.hasAttribute('data-quick-role-auto')) {
+      const group = groups.find(g => g.key === selected);
+      if (group && !group.ambiguous) {
+        applyOptimisticCasting(group, { resetManualRole: true, autoRole: group.autoRole || 'unknown' });
       }
       return;
     }

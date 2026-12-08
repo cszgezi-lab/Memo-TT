@@ -31,6 +31,7 @@ import {
 import { stripNonStoryRpgBlocks } from './memo2-summary.js';
 import { resolveStarredFloors, isCardStarred } from './product-starred-floors.js';
 import { buildEventDirectory, selectColdDirectoryForRecall } from './memo2-directory.js';
+import { analyzeCharacterAutoRoles } from './character-role-analyzer.js';
 
 /**
  * Cross-genre universal Chinese conceptual synonym clusters (Sci-Fi, Fantasy,
@@ -417,7 +418,7 @@ function cleanRelLatest(row) {
   return raw.length > 260 ? `${raw.slice(0, 260).trimEnd()}…` : raw;
 }
 
-function buildRelationshipChains(cards, activePeopleSet, canonical) {
+function buildRelationshipChains(cards, activePeopleSet, canonical, roleWeightOf = () => 3) {
   const relCards = (cards ?? []).filter(c => c.category === 'relationshipChanges' && !['retracted', 'superseded'].includes(c.lifecycleState));
   const groups = new Map();
   for (const r of relCards) {
@@ -447,19 +448,21 @@ function buildRelationshipChains(cards, activePeopleSet, canonical) {
     }
     const latestDesc = cleanRelLatest(latestRow);
     const knownBy = [...new Set(ordered.slice(-2).flatMap(extractKnownBy))];
+    const rolePriority = g.pairKeys.reduce((sum, k) => sum + roleWeightOf(k), 0);
     out.push({
       pair: g.pair,
       chain: chainParts.length > 1 ? chainParts.join(' → ') : '',
       latest: latestDesc,
       knownBy: knownBy.length ? knownBy : [...g.pair],
       relevance,
+      rolePriority,
       lastFloor: cardMaxFloor(latestRow),
       cardIds: ordered.map(r => r.id),
       latestCard: latestRow,
     });
   }
 
-  return out.sort((a, b) => b.relevance - a.relevance || b.lastFloor - a.lastFloor);
+  return out.sort((a, b) => b.relevance - a.relevance || b.rolePriority - a.rolePriority || b.lastFloor - a.lastFloor);
 }
 
 function buildActiveThreads(cards, activePeopleSet, queryTerms, canonical, { warmCutoff = 0 } = {}) {
@@ -583,6 +586,7 @@ async function scoreColdAndFocusCandidates({
   historyIntent,
   casualPeople = new Set(),
   starredFloorSet = new Set(),
+  roleWeightOf = () => 2,
   signal,
 }) {
   const allSearchable = [...focusCards, ...coldCards];
@@ -841,6 +845,12 @@ async function scoreColdAndFocusCandidates({
         // Pure structural solo non-origin damping (no card/genre-specific word list!)
         score *= 0.55;
       }
+      if (actorList.length) {
+        const actorWeights = actorList.map(a => roleWeightOf(foldName(a))).sort((a, b) => b - a);
+        const secondOrPrimaryWeight = actorWeights.length >= 2 ? actorWeights[1] : actorWeights[0];
+        // Major cast events (+6%~+9%) outrank pure mob background noise (-6%) on close ties
+        score *= 1 + Math.max(-0.06, Math.min(0.09, (secondOrPrimaryWeight - 2.5) * 0.036));
+      }
     }
 
     // Signal 6b: Player `★` Starred Floor Weight Boost (1.55x — works both for
@@ -959,6 +969,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
   sceneContext = '',
   dossierPeople = [],
   playerName = '',
+  castingOverrides = {},
   customModules = [],
   starredFloors = [],
   directoryOverrides = {},
@@ -1181,11 +1192,19 @@ export async function recallMemoryMemo2(cards, query, settings, {
   chosenWarm.push(...warmPickedReversed.reverse());
 
   // --- TIER 2: ACTIVE RELATIONSHIPS (with knownBy!), THREADS, DIY & CLEAN CORE FACTS ---
-  const allRelChains = buildRelationshipChains(activeCards, activePeople, canonical);
+  const roleAnalysis = analyzeCharacterAutoRoles(activeCards, {
+    dictionary: lexicon,
+    castingOverrides,
+    playerName,
+  });
+  const roleWeightOf = keyOrName => roleAnalysis.get(foldName(canonical(keyOrName)))?.weight ?? 2;
+
+  const allRelChains = buildRelationshipChains(activeCards, activePeople, canonical, roleWeightOf);
   const allActiveThreads = buildActiveThreads(activeCards, activePeople, expansion.rareQueryTerms, canonical, { warmCutoff });
   const allDiyItems = buildDiyRecallItems(activeCards, customModules, activePeople, expansion.rareQueryTerms, canonical);
 
-  // Clean legacy core facts for active people (auto-folds 249 chaotic legacy fields!)
+  // Clean legacy core facts for active people (scaled & sorted by 5-tier role weight!)
+  const queryFold = foldName(cleanedFocusQuery);
   const factCardsByPerson = new Map();
   const casualDeferredDecisions = [];
   for (const c of activeCards) {
@@ -1212,10 +1231,23 @@ export async function recallMemoryMemo2(cards, query, settings, {
   }
   const allCharFacts = [];
   for (const [subject, fCards] of factCardsByPerson.entries()) {
-    const cleaned = cleanLegacyCharacterFacts(fCards, { query: cleanedFocusQuery, limit: 5 });
-    if (cleaned.length) allCharFacts.push({ subject, facts: cleaned, isPresent: presentPeople.has(foldName(subject)) });
+    const key = foldName(subject);
+    const rWeight = roleWeightOf(key);
+    const explicitlyQueried = key.length >= 2 && queryFold.includes(key);
+    // Mob (龙套, weight 1) never consumes standing core-fact budget unless explicitly queried
+    if (rWeight <= 1 && !explicitlyQueried) continue;
+    const factLimit = rWeight >= 4 ? 5 : rWeight === 3 ? 4 : 2;
+    const cleaned = cleanLegacyCharacterFacts(fCards, { query: cleanedFocusQuery, limit: factLimit });
+    if (cleaned.length) {
+      allCharFacts.push({
+        subject,
+        facts: cleaned,
+        isPresent: presentPeople.has(key),
+        roleWeight: rWeight,
+      });
+    }
   }
-  allCharFacts.sort((a, b) => Number(b.isPresent) - Number(a.isPresent));
+  allCharFacts.sort((a, b) => Number(b.isPresent) - Number(a.isPresent) || b.roleWeight - a.roleWeight);
 
   const chosenRels = [];
   const chosenThreads = [];
@@ -1317,6 +1349,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
     historyIntent,
     casualPeople,
     starredFloorSet,
+    roleWeightOf,
     signal,
   });
 

@@ -142,9 +142,10 @@ export function normalizeCharacterRole(raw) {
   const s = String(raw ?? '').trim();
   if (!s) return '';
   if (/^(?:主角|男主|女主|男主角|女主角|核心主角|第一主角|lead)$/iu.test(s)) return 'lead';
-  if (/^(?:重要配角|核心配角|主要配角|重要角色|核心角色|主要角色|重要|核心|core)$/iu.test(s)) return 'core';
-  if (/^(?:配角|常规配角|次要角色|次要配角|常驻配角|support)$/iu.test(s)) return 'support';
-  if (/^(?:客串|龙套|路人|杂兵|背景角色|一次性角色|过场角色|guest)$/iu.test(s)) return 'guest';
+  if (/^(?:主要角色|重要配角|核心配角|主要配角|重要角色|核心角色|主要人物|重要|核心|core)$/iu.test(s)) return 'core';
+  if (/^(?:配角|常驻配角|常规配角|次要角色|次要配角|support)$/iu.test(s)) return 'support';
+  if (/^(?:客串|次要客串|阶段角色|临时角色|guest)$/iu.test(s)) return 'guest';
+  if (/^(?:龙套|路人|杂兵|背景角色|一次性角色|过场角色|边缘角色|mob)$/iu.test(s)) return 'mob';
   return '';
 }
 

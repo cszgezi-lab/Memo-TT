@@ -1017,6 +1017,7 @@ export function renderSummaryStateSnapshot({
     const lines = ['既有主要人物属性（更新同一属性时请沿用原字段名覆盖）:'];
     for (const p of existingCharacterFacts) {
       lines.push(`  - 姓名: ${p.subject}`);
+      if (p.roleLabel) lines.push(`    当前定位: ${p.roleLabel}`);
       for (const f of p.facts ?? []) {
         const fLine = yamlField(f.label, f.value, 4, { stripFloors: false });
         if (fLine) lines.push(fLine);

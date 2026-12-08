@@ -108,6 +108,17 @@ async function refresh({savedOnly=false,recheckSources=false,boundOnly=false,sum
     const focusCards=projectFocusArchiveCards(appScope.state.focusArchives);
     check();appScope.state.cards = [...focusCards, ...projectMergedCards(appScope.modules.cards(cards),appScope.state.records,appScope.mergeDecisions,appScope.state.merges)].filter(c=>!appScope.state.hidden.includes(c.id));
     await readBatches(view,{check,rows:openingBatchRows});check();
+    if(summaryCommit&&!savedOnly){
+      try{
+        const pName=mvuContext(appScope.host)?.name1;
+        await appScope.dynamicPersona?.syncAutoCastings?.({
+          cards:appScope.state.cards,
+          dictionary:appScope.activeDictionary(),
+          playerName:typeof pName==='string'?pName.trim():'',
+        });
+      }catch{/* Non-fatal background role sync */}
+      check();
+    }
     // Publish a completed view atomically for sends. Pure additions do not
     // invalidate an in-flight recall of the preceding committed snapshot.
     // Replacements/deletions/knowledge changes still invalidate it immediately.

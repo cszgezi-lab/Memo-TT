@@ -13,6 +13,7 @@ import {personaIdentity,personaAliases,foldName,personaTitleNames} from './perso
 import {personaSourceIndex,personaSourceGuide} from './persona-source-index.js';
 import {rebindPersonaSources} from './persona-source-rebind.js';
 import {editPersonaCasting,inferPersonaCasting,PERSONA_CASTING_RULE,rememberPersonaCasting,applyPersonaCasting,personaAttentionWeight,weightedPersonaMaterials} from './persona-casting.js';
+import {analyzeCharacterAutoRoles} from './character-role-analyzer.js';
 import {PERSONA_CHANGE_CHECK_RULE,personaReviewedThrough} from './persona-change-check.js';
 import {PERSONA_EDIT_RULE,PERSONA_STYLE_RETIRE_RULE,PERSONA_QUOTED_PROSE_RULE,retirablePersonaStyle,personaStyleGroups,personaProjectedSourceParts,personaNoteParts,markPersonaQuoteParts,personaProseQuotes,personaSourcePartText,safePersonaQuotedProse} from './persona-edit-evidence.js';
 import {projectCurrentPersona,personaTimelineFrame,personaRequestText} from './persona-current-projection.js';
@@ -1275,6 +1276,27 @@ export function createDynamicPersona({settings,getWorkspace,readRange,historyTai
       await save(next,bound);
     });
   }
+  async function syncAutoCastings({cards=[],dictionary:dictOverride=null,playerName=''}={}){
+    if(disposed||!ready||!currentWorkspace?.isCurrent())return;
+    const bound=currentWorkspace;
+    const roleMap=analyzeCharacterAutoRoles(cards,{
+      dictionary:dictOverride??dictionary(),
+      castingOverrides:data.castingOverrides,
+      playerName,
+    });
+    const nextAuto={};
+    for(const [k,info] of roleMap.entries()){
+      if(info.manualLocked)continue;
+      nextAuto[k]={name:info.name,role:info.role,weight:info.weight,latestFloor:info.latestFloor};
+    }
+    if(stableStringify(data.autoCastings??{})===stableStringify(nextAuto))return;
+    data={...data,autoCastings:nextAuto};
+    emit();
+    await transact(async()=>{
+      if(disposed||bound!==currentWorkspace||!bound?.isCurrent())return;
+      await save({...data,autoCastings:nextAuto},bound);
+    });
+  }
   function directivePerson(name){
     name=String(name??'').trim();personaAliases([name]);
     if(!name)throw new Error('请选择人物');
@@ -1433,5 +1455,5 @@ export function createDynamicPersona({settings,getWorkspace,readRange,historyTai
     view={...view,lastInjection:{at:now(),people:selected.map(p=>p.name),replaced:used.size,supplemental:extras.length,coverage:{replacedEntries:finalized?.replacedEntries??0,replacedFragments:finalized?.replacedFragments??0,restoredFragments:finalized?.restoredFragments??0,replacedCardFields:finalized?.replacedCardFields??0,rejectedProfiles:rejected.size,owned:audit.filter(a=>a.status==='owned').length,shared:audit.filter(a=>a.status==='shared').length,unresolved:audit.filter(a=>['unresolved','unsupported'].includes(a.status)).length},profiles:selected.map(recallProfile),prepared:insertedTexts.length>0,textKind:'inserted_messages_and_fragments',text:insertedTexts.join('\n\n')}};emit();
     return clone(view.lastInjection);
   }
-  return {load,ensureSources,reconcileSaved,clear,inspect,inspectWorldbook,previewManual,createManual,resumeManual,resumeManualBatch,splitManualBatch,previewApplyManualPrefix,applyManualPrefix,pauseManual,discardManual,wake,process,stop,pause,resume,setStart,edit,deleteProfiles,setCasting,setDirectives,draftPersonDirectives,setPartHistorical,bind,merge,undo,add,profiles,inject,syncMirror,previewDeleteBatch,deletePersonaBatch,restorePersonaBatch,draftDirectives,previewReview,startReview,manageReview,applyReview,reviewMarkdown:()=>personaRefinementMarkdown(data.refinement),interruptReview:()=>Promise.all([refinement.interrupt(),factualReview.interrupt()]),interruptFactReview:()=>factualReview.interrupt(),retryReview:()=>refinement.retry(),processReview:()=>refinement.process(),processFactReview:()=>factualReview.process(),export:()=>clone(data),async dispose(){disposed=true;refinement.dispose();await factualReview.dispose();stop({preserveManual:true});if(job)job.abort();},get state(){return {...clone(publicData()),...view,busy:Boolean(job),lastIndex,plan:plan()};}};
+  return {load,ensureSources,reconcileSaved,clear,inspect,inspectWorldbook,previewManual,createManual,resumeManual,resumeManualBatch,splitManualBatch,previewApplyManualPrefix,applyManualPrefix,pauseManual,discardManual,wake,process,stop,pause,resume,setStart,edit,deleteProfiles,setCasting,syncAutoCastings,setDirectives,draftPersonDirectives,setPartHistorical,bind,merge,undo,add,profiles,inject,syncMirror,previewDeleteBatch,deletePersonaBatch,restorePersonaBatch,draftDirectives,previewReview,startReview,manageReview,applyReview,reviewMarkdown:()=>personaRefinementMarkdown(data.refinement),interruptReview:()=>Promise.all([refinement.interrupt(),factualReview.interrupt()]),interruptFactReview:()=>factualReview.interrupt(),retryReview:()=>refinement.retry(),processReview:()=>refinement.process(),processFactReview:()=>factualReview.process(),export:()=>clone(data),async dispose(){disposed=true;refinement.dispose();await factualReview.dispose();stop({preserveManual:true});if(job)job.abort();},get state(){return {...clone(publicData()),...view,busy:Boolean(job),lastIndex,plan:plan()};}};
 }
