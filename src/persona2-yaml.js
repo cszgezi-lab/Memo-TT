@@ -417,9 +417,8 @@ export function parsePersona2Yaml(rawText) {
   return result;
 }
 
-function parsePersona2YamlUncached(rawText) {
-  const doc = parseLooseYamlDocument(rawText);
-  if (!doc) return null;
+function normalizePersonaDoc(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return null;
 
   const statusVal = String(doc.status ?? doc.状态 ?? '').trim().toLowerCase();
   if (statusVal === 'unchanged' || statusVal === 'skip' || statusVal === '无变化') {
@@ -508,6 +507,50 @@ function parsePersona2YamlUncached(rawText) {
     canon_analysis: canon,
     target_attitudes: targetList,
   };
+}
+
+function parsePersona2YamlUncached(rawText) {
+  const doc = parseLooseYamlDocument(rawText);
+  return normalizePersonaDoc(doc);
+}
+
+/**
+ * Parse a packed multi-character YAML batch response (`characters: [ { name, status, ... }, ... ]`).
+ * Also tolerates map-keyed `characters: { 角色A: { ... } }` or single-character fallback.
+ */
+export function parsePersona2BatchYaml(rawText) {
+  const doc = parseLooseYamlDocument(rawText);
+  if (!doc) return null;
+  const rawList = doc.characters ?? doc.角色 ?? doc.人物 ?? null;
+  const results = [];
+
+  if (Array.isArray(rawList)) {
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const name = String(item.name ?? item.姓名 ?? item.角色 ?? item.character_profile?.basic?.name ?? '').trim();
+      const parsed = normalizePersonaDoc(item);
+      if (name && parsed) results.push({ name, parsed });
+    }
+    return results.length ? results : null;
+  }
+
+  if (rawList && typeof rawList === 'object') {
+    for (const [keyName, item] of Object.entries(rawList)) {
+      if (!item || typeof item !== 'object') continue;
+      const name = String(item.name ?? keyName ?? '').trim();
+      const parsed = normalizePersonaDoc(item);
+      if (name && parsed) results.push({ name, parsed });
+    }
+    return results.length ? results : null;
+  }
+
+  // Fallback: model returned a single-character document directly
+  const single = normalizePersonaDoc(doc);
+  if (single) {
+    const name = String(doc.name ?? single.character_profile?.basic?.name ?? '').trim();
+    if (name) return [{ name, parsed: single }];
+  }
+  return null;
 }
 
 /**

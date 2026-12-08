@@ -17,11 +17,12 @@ export function runtimeLogSummary(entry){
   const tail=[];
   if(entry.task==='persona'){
     if(d.personaCharacters){
-      tail.push(`本批识别 ${d.personaPeople??''} 位活跃角色（${d.personaCharacters}），预计 ${d.plannedRequests??d.personaPeople??0} 次 1对1 请求`);
+      if(entry.phase==='request')tail.push(`正在打包深雕 ${d.personaPeople??''} 位角色（${d.personaCharacters}）`);
+      else tail.push(`本批识别 ${d.personaPeople??''} 位活跃角色（${d.personaCharacters}），预计 ${d.plannedRequests??1} 次打包请求`);
     }
     if(d.personaCharacter){
       const step=d.personaStepIndex&&d.personaStepTotal?`（${d.personaStepIndex}/${d.personaStepTotal}${d.personaTier?` · ${d.personaTier}`:''}）`:(d.personaTier?`（${d.personaTier}）`:'');
-      if(entry.phase==='request')tail.push(`正在 1对1 深雕「${d.personaCharacter}」${step}${d.personaMatchedFloors?` · 出场 ${d.personaMatchedFloors} 楼`:''}`);
+      if(entry.phase==='request')tail.push(`正在深雕「${d.personaCharacter}」${step}${d.personaMatchedFloors?` · 出场 ${d.personaMatchedFloors} 楼`:''}`);
       else if(d.personaOutcome==='unchanged')tail.push(`「${d.personaCharacter}」${step}无实质变化，原档案保留`);
       else if(d.personaOutcome==='updated')tail.push(`「${d.personaCharacter}」${step}已更新 YAML${d.personaTargetCount?` · 对象态度 ${d.personaTargetCount} 条`:''}`);
       else if(d.personaOutcome==='skipped')tail.push(`「${d.personaCharacter}」${step}未出场已跳过（0 API）`);

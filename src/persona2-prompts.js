@@ -312,3 +312,86 @@ export function buildPersonaEvolutionRequest({
     ],
   };
 }
+
+/**
+ * Packed Multi-Character Batch Request (`1 API Call = Whole Floor Batch`, e.g. 2–5 active characters).
+ * Keeps each character's baseline YAML, protection rules, and scene clips strictly isolated to prevent
+ * cross-character bleed while slashing API cost & latency by 3×–5×.
+ */
+export function buildPersonaBatchRequest({
+  items = [],
+  batchRange = null,
+  customPrompt = '',
+  model = '',
+  maxTokens = 0,
+}) {
+  const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
+  const rangeLabel = batchRange && Number.isInteger(batchRange.startIndex) && Number.isInteger(batchRange.endIndex)
+    ? `本批 ${batchRange.startIndex}–${batchRange.endIndex} 楼`
+    : '本批次';
+
+  const system = [
+    basePrompt,
+    `打包多角色协同规范（单次调用同时处理 ${items.length} 位角色，严格隔离防串戏）：`,
+    `1. 角色之间完全独立分析与输出：把甲的性格、声口、示范台词与对象态度严格留在甲名下，避免串入乙。`,
+    `2. 对「增量演进」角色：未变字段直接省略由程序自动保留；有完善底稿的角色遵守保护原设原则，不清空缩略原字段，仅以新增演进子键、微调或补全缺失的 acting_archetype / canon_analysis 体现变化；无实质转变时直接输出 status: unchanged 与简短 reason。`,
+    `3. 对「初次建基」角色：按其档位输出完整客观档案（T1/T2 另附独立 canon_analysis + 演绎出口）与 target_attitudes。`,
+    `4. 输出格式：只输出一段合法 YAML 代码块（用 \`\`\`yaml 包裹），顶层键固定为 characters 列表，每项以 \`- name: 角色正式姓名\` 开头，附 \`status: updated\`（及对应区块 character_profile / expression_guide / canon_analysis / target_attitudes）或 \`status: unchanged\`（及 reason）。不要输出额外解释前言。`,
+  ].join('\n\n');
+
+  const sections = items.map((item, idx) => {
+    const modeLabel = item.isEvolution ? '增量演进' : '初次建基';
+    const rules = [tierGuidanceText(item.tier)];
+    if (item.isEvolution) {
+      if (item.lockGlobal) {
+        rules.push('【锁定全局底色】只输出 target_attitudes，省略 character_profile、expression_guide 与 canon_analysis。');
+      } else {
+        if (item.hasRichBaseline) {
+          rules.push('【完善设定保护】保留既有 basic、appearance、background、core_traits、speaking_habits、boundaries 与原解析，不覆盖缩略；仅以新增演进子键（如 core_traits.本局演进、canon_analysis.本局心理演进）或补充切片体现剧情转变。');
+        } else if (item.lockBackground) {
+          rules.push('character_profile.background 保持入局前底色不动。');
+        }
+        if (!item.hasActingArchetype) {
+          rules.push('【补全气韵软标签】当前尚无 character_profile.acting_archetype，请补入 2~3 个软标签 tags、去脸谱化 note 与反差落点 flavor。');
+        }
+        if (!item.hasCanonAnalysis && item.tier !== 'T3') {
+          rules.push('【补全独立深层解析区】当前尚无独立的 canon_analysis，请在客观档案之外单独补写 canon_analysis（含 2~3 组心理因果分析 + 末尾「演绎出口」）。');
+        }
+      }
+    }
+
+    const parts = [
+      `## 角色 ${idx + 1}/${items.length}：${item.name}（${item.tier}｜${modeLabel}）`,
+      `处理要求：\n${rules.join('\n')}`,
+    ];
+    if (item.isEvolution) {
+      const heading = item.previousThrough > 0
+        ? `当前生效 YAML 底稿（已承接前序批次累积演进至第 ${item.previousThrough} 楼）：`
+        : '当前生效 YAML 底稿：';
+      parts.push(`${heading}\n\`\`\`yaml\n${item.currentYamlText}\n\`\`\``);
+    } else if (item.rawCanonText) {
+      parts.push(`原设定只读参考素材（请提炼升维为标准 YAML，保留核心质感）：\n${item.rawCanonText}`);
+    } else {
+      parts.push('原设定参考：（原世界书无此角色设定，属于剧情原创角色，请直接依据下方互动塑造成型）');
+    }
+    if (item.memoryContext) {
+      parts.push(`辅助关系与事实线索（仅作背景参照，勿写事件流水）：\n${item.memoryContext}`);
+    }
+    parts.push(`${rangeLabel}「${item.name}」专属出场互动原文切片：\n${item.sceneClips.join('\n\n')}`);
+    return parts.join('\n\n');
+  });
+
+  const user = [
+    `请一次性打包处理${rangeLabel}的以下 ${items.length} 位活跃角色，严格按 \`characters:\` 列表分别输出每位角色的演进补丁或建基 YAML（无实质变化者标 \`status: unchanged\`）：`,
+    ...sections,
+  ].join('\n\n---\n\n');
+
+  return {
+    ...(model ? { model } : {}),
+    ...(Number.isSafeInteger(maxTokens) && maxTokens > 0 ? { max_tokens: maxTokens } : {}),
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: user },
+    ],
+  };
+}

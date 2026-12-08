@@ -20,6 +20,7 @@ import { analyzeCharacterAutoRoles } from './character-role-analyzer.js';
 import { personaValidationError } from './persona-validation.js';
 import {
   parsePersona2Yaml,
+  parsePersona2BatchYaml,
   renderFullPersonaYaml,
   mergePersonaYamlPatch,
   roleTierForWeight,
@@ -30,6 +31,7 @@ import {
   extractCharacterSceneClips,
   buildPersonaBootstrapRequest,
   buildPersonaEvolutionRequest,
+  buildPersonaBatchRequest,
 } from './persona2-prompts.js';
 import { buildPersonaInjection } from './persona2-recall.js';
 import { PERSONA_SOURCE_REASONS, isPristineCanonProfile, textProbes, probesPresent } from './persona2-worldbook.js';
@@ -1027,6 +1029,13 @@ export function createDynamicPersona({
         roles: roleMapNow(),
         config,
       });
+      const PACK_SIZE = 5;
+      const resultByKey = new Map(priorResults.map(r => [foldName(r.name), r]));
+      const pendingNames = targetNames.filter(name => {
+        const already = resultByKey.get(foldName(name));
+        return !(skipCompletedInBatch && already && ['saved', 'unchanged', 'skipped'].includes(already.status));
+      });
+      const expectedCalls = pendingNames.length ? Math.ceil(pendingNames.length / PACK_SIZE) : 0;
       diagnostic({
         task: 'persona',
         phase: 'plan',
@@ -1035,7 +1044,7 @@ export function createDynamicPersona({
           startIndex,
           endIndex,
           personaPeople: targetNames.length,
-          plannedRequests: targetNames.length,
+          plannedRequests: expectedCalls,
           ...(targetNames.length ? { personaCharacters: targetNames.join('、') } : {}),
         },
       });
@@ -1057,7 +1066,6 @@ export function createDynamicPersona({
         });
       }
 
-      const resultByKey = new Map(priorResults.map(r => [foldName(r.name), r]));
       if (!targetNames.length) {
         const emptyRow = {
           id: batchId,
@@ -1084,78 +1092,376 @@ export function createDynamicPersona({
         return emptyRow;
       }
 
-      for (let i = 0; i < targetNames.length; i++) {
-        guard();
-        const charName = targetNames[i];
-        const charKey = foldName(charName);
-        const already = resultByKey.get(charKey);
-        if (skipCompletedInBatch && already && ['saved', 'unchanged', 'skipped'].includes(already.status)) {
-          continue;
+      const recordBatchFailure = async (failedNames, error) => {
+        const errText = failureText(error);
+        for (const fn of failedNames) {
+          const fk = foldName(fn);
+          if (!['saved', 'unchanged', 'skipped'].includes(resultByKey.get(fk)?.status)) {
+            resultByKey.set(fk, { name: fn, status: 'failed', error: errText });
+          }
         }
-        view = {
-          ...view,
-          status: 'running',
-          message: `批次 ${startIndex}–${endIndex} 楼（${i + 1}/${targetNames.length}）：正在 1对1 深雕「${charName}」…`,
-          failureDetails: null,
-        };
-        emit();
-        try {
-          const r = await sculptCharacter(charName, {
+        const partialResults = [...resultByKey.values()];
+        if (onProgress) {
+          await onProgress({ batchSnapshotId, characters: targetNames, characterResults: partialResults, error: errText });
+        } else {
+          const failedRow = {
+            id: batchId,
+            kind: 'floor_batch',
             startIndex,
             endIndex,
-            force: true,
-            preloadedMessages: rawMessages,
-            recordStandaloneBatch: false,
-            parentController: controller,
-            stepIndex: i + 1,
-            stepTotal: targetNames.length,
+            status: 'failed',
+            batchSnapshotId,
+            characters: targetNames,
+            characterResults: partialResults,
+            updatedCount: partialResults.filter(r => r.status === 'saved').length,
+            unchangedCount: partialResults.filter(r => r.status === 'unchanged').length,
+            skippedCount: partialResults.filter(r => r.status === 'skipped').length,
+            error: errText,
+            updatedAt: now(),
+          };
+          await transact(async () => {
+            check(bound);
+            const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
+            await save({ ...data, batches: [...filtered, failedRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
+          }).catch(() => {});
+        }
+        const err = error instanceof Error ? error : new Error(String(error));
+        err._personaBatchPartial = { batchSnapshotId, characters: targetNames, characterResults: partialResults };
+        throw err;
+      };
+
+      // Execute pending characters in packed multi-character calls (up to 5 characters per 1 API call!)
+      for (let packStart = 0; packStart < pendingNames.length; packStart += PACK_SIZE) {
+        guard();
+        const packNames = pendingNames.slice(packStart, packStart + PACK_SIZE);
+
+        // Single-character pack uses the direct single-character path (1 API call)
+        if (packNames.length === 1) {
+          const charName = packNames[0];
+          const charKey = foldName(charName);
+          view = {
+            ...view,
+            status: 'running',
+            message: `批次 ${startIndex}–${endIndex} 楼：正在深雕「${charName}」…`,
+            failureDetails: null,
+          };
+          emit();
+          try {
+            const r = await sculptCharacter(charName, {
+              startIndex,
+              endIndex,
+              force: true,
+              preloadedMessages: rawMessages,
+              recordStandaloneBatch: false,
+              parentController: controller,
+              stepIndex: packStart + 1,
+              stepTotal: pendingNames.length,
+            });
+            resultByKey.set(charKey, {
+              name: r?.name ?? charName,
+              status: r?.status ?? 'saved',
+              tier: r?.tier ?? 'T2',
+              through: r?.through ?? endIndex,
+              matchedFloors: r?.matchedFloors ?? 0,
+              targetCount: r?.targetCount ?? 0,
+              message: r?.message ?? '',
+            });
+            await onProgress?.({ batchSnapshotId, characters: targetNames, characterResults: [...resultByKey.values()] });
+          } catch (error) {
+            if (error?.code === 'CANCELED') throw error;
+            await recordBatchFailure([charName], error);
+          }
+          continue;
+        }
+
+        // Packed multi-character call (2..5 characters in ONE single LLM request!)
+        try {
+          const apiClient = client();
+          const roleMap = roleMapNow();
+          const identity = personaIdentity({ previous: data.profiles, dictionary: dictionary(), aliases: config.aliases });
+          const excludedTags = String(config.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+          const totalClipBudget = Math.max(8000, Math.min(28000, Math.floor((Number(config.dynamicPersonaInputUnits) || 20000) * 0.9)));
+          const perCharClipCap = Math.max(2400, Math.floor(totalClipBudget / packNames.length));
+          const canonLocked = profile => profile.lockBackground !== false && Boolean(profile.adoptedFromCanon || profile.bindings?.length);
+
+          const prepared = [];
+          for (const rawName of packNames) {
+            const resolved = identity.resolve(rawName);
+            const canonName = resolved?.name ?? rawName;
+            const canonKey = foldName(canonName);
+            const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === canonKey) ?? null;
+            if (existing?.locked) {
+              resultByKey.set(canonKey, { name: canonName, status: 'skipped', message: '档案已锁定，已跳过' });
+              continue;
+            }
+            const aliases = [...new Set([...(resolved?.visibleAliases ?? []), ...(existing?.aliases ?? [])])];
+            const weight = roleMap.get(canonKey)?.weight ?? 3;
+            const tier = roleTierForWeight(weight);
+            const { clips, matchedFloors } = extractCharacterSceneClips(rawMessages, {
+              characterName: canonName,
+              aliases,
+              starredFloors: starredFloors(),
+              narrativeExtraction: config.narrativeExtraction ?? '',
+              autoStripRpgBlocks: config.autoStripRpgBlocks !== false,
+              excludedTags,
+              maxChars: perCharClipCap,
+            });
+            const wbOwner = wb?.byOwner?.get(canonKey) ?? null;
+            const rawCanonText = wbOwner?.entries?.map(e => e.content).join('\n\n') ?? '';
+            const bindings = (wbOwner?.entries ?? [])
+              .filter(e => e.shieldEligible)
+              .map(e => ({ book: e.book, uid: e.uid, addr: e.addr, title: e.title, rawHash: e.rawHash }));
+            let base = existing;
+            if (!base) {
+              const canonItem = (worldbook.extractAdoptableCanonCards?.(wb) ?? []).find(a => a.ownerKey === canonKey);
+              if (canonItem) base = buildCanonProfile(canonItem, roleMap);
+            }
+            if (!clips.length && (base?.yaml || !rawCanonText)) {
+              resultByKey.set(canonKey, { name: canonName, status: 'skipped', tier, message: '本批无出场，已跳过（0 API）' });
+              continue;
+            }
+            const hasRichBaseline = Boolean(base && (base.adoptedFromCanon || base.manual || (base.text?.length ?? 0) >= 420));
+            const hasCanonAnalysis = Boolean(base?.yaml?.canon_analysis && Object.keys(base.yaml.canon_analysis).length > 0);
+            const hasActingArchetype = Boolean(base?.yaml?.character_profile?.acting_archetype?.tags?.length);
+            prepared.push({
+              name: canonName,
+              canonKey,
+              aliases,
+              tier,
+              existing,
+              base,
+              bindings,
+              matchedFloors,
+              isEvolution: Boolean(base?.yaml),
+              currentYamlText: base?.yaml ? renderFullPersonaYaml(base.yaml) : '',
+              previousThrough: base?.through ?? 0,
+              rawCanonText,
+              sceneClips: clips,
+              memoryContext: buildMemoryContextHint(cards(), canonName, aliases),
+              lockBackground: base ? canonLocked(base) : false,
+              lockGlobal: Boolean(base?.lockGlobal),
+              hasRichBaseline,
+              hasCanonAnalysis,
+              hasActingArchetype,
+            });
+          }
+
+          if (!prepared.length) continue;
+
+          // If filtering left only 1 character, delegate to single-character path cleanly
+          if (prepared.length === 1) {
+            const solo = prepared[0];
+            const r = await sculptCharacter(solo.name, {
+              startIndex,
+              endIndex,
+              force: true,
+              preloadedMessages: rawMessages,
+              recordStandaloneBatch: false,
+              parentController: controller,
+              stepIndex: packStart + 1,
+              stepTotal: pendingNames.length,
+            });
+            resultByKey.set(solo.canonKey, {
+              name: r?.name ?? solo.name,
+              status: r?.status ?? 'saved',
+              tier: r?.tier ?? solo.tier,
+              through: r?.through ?? endIndex,
+              matchedFloors: r?.matchedFloors ?? 0,
+              targetCount: r?.targetCount ?? 0,
+              message: r?.message ?? '',
+            });
+            await onProgress?.({ batchSnapshotId, characters: targetNames, characterResults: [...resultByKey.values()] });
+            continue;
+          }
+
+          const packLabel = prepared.map(p => p.name).join('、');
+          view = {
+            ...view,
+            status: 'running',
+            message: `批次 ${startIndex}–${endIndex} 楼：正在打包更新 ${prepared.length} 位角色（${packLabel}）…`,
+            failureDetails: null,
+          };
+          emit();
+
+          const reqStartedAt = now();
+          diagnostic({
+            task: 'persona',
+            phase: 'request',
+            level: 'info',
+            details: {
+              startIndex,
+              endIndex,
+              personaPeople: prepared.length,
+              personaCharacters: packLabel,
+              plannedRequests: 1,
+              modelRole: 'dynamicPersona',
+            },
           });
-          resultByKey.set(charKey, {
-            name: r?.name ?? charName,
-            status: r?.status ?? 'saved',
-            tier: r?.tier ?? 'T2',
-            through: r?.through ?? endIndex,
-            matchedFloors: r?.matchedFloors ?? 0,
-            targetCount: r?.targetCount ?? 0,
-            message: r?.message ?? '',
+
+          const payload = buildPersonaBatchRequest({
+            items: prepared,
+            batchRange: { startIndex, endIndex },
+            customPrompt: config.dynamicPersonaPrompt ?? '',
+            model: config.dynamicPersonaModel ?? '',
+            maxTokens: Number(config.dynamicPersonaOutputTokens) || 0,
           });
+          const reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
+          guard();
+          const reqElapsedMs = Math.max(0, now() - reqStartedAt);
+          const usage = reply?.usage ?? {};
+          const usageFields = {
+            ...(Number.isSafeInteger(usage.prompt_tokens) ? { promptTokens: usage.prompt_tokens } : {}),
+            ...(Number.isSafeInteger(usage.completion_tokens) ? { completionTokens: usage.completion_tokens } : {}),
+            ...(Number.isSafeInteger(usage.total_tokens) ? { totalTokens: usage.total_tokens } : {}),
+          };
+          const rawText = extractLlmText(reply);
+          if (UNSAFE_RE.test(rawText)) throw personaValidationError('unsafe_text', { character: packLabel });
+
+          const parsedList = parsePersona2BatchYaml(rawText);
+          if (!parsedList || !parsedList.length) throw personaValidationError('invalid_yaml', { character: packLabel });
+
+          const parsedByKey = new Map();
+          for (const entry of parsedList) {
+            const resolvedName = identity.resolve(entry.name)?.name ?? entry.name;
+            parsedByKey.set(foldName(resolvedName), entry.parsed);
+            parsedByKey.set(foldName(entry.name), entry.parsed);
+          }
+
+          const knownNames = [
+            playerName(),
+            ...(dictionary()?.entries ?? []).filter(e => e?.kind === '人物' && !e.disabled).map(e => e.name),
+            ...data.profiles.filter(p => !p.deleted).map(p => p.name),
+            ...prepared.map(p => p.name),
+          ].filter(Boolean);
+
+          const upsert = (rows, row) => {
+            const idx = rows.findIndex(p => p.id === row.id);
+            return idx >= 0 ? rows.map((p, i) => (i === idx ? row : p)) : [...rows, row];
+          };
+
+          for (const item of prepared) {
+            guard();
+            const parsed = parsedByKey.get(item.canonKey);
+            const finalThrough = Math.max(item.base?.through ?? 0, endIndex, ...(item.matchedFloors.length ? item.matchedFloors : [0]));
+            if (!parsed || (parsed.status === 'unchanged' && item.base)) {
+              await transact(async () => {
+                check(bound);
+                const nextProgress = {
+                  ...(data.characterProgress ?? {}),
+                  [item.canonKey]: { lastProcessedFloor: finalThrough, dirtyFloors: [], updatedAt: now(), status: 'unchanged' },
+                };
+                const profiles = item.existing || !item.base ? data.profiles : upsert(data.profiles, item.base);
+                await save({ ...data, profiles, characterProgress: nextProgress }, bound);
+              });
+              resultByKey.set(item.canonKey, {
+                name: item.name,
+                status: 'unchanged',
+                tier: item.tier,
+                through: finalThrough,
+                matchedFloors: item.matchedFloors.length,
+                targetCount: item.base?.yaml?.target_attitudes?.length ?? 0,
+                message: '无实质变化',
+              });
+              diagnostic({
+                task: 'persona',
+                phase: 'skipped',
+                level: 'info',
+                details: {
+                  startIndex,
+                  endIndex,
+                  personaCharacter: item.name,
+                  personaTier: item.tier,
+                  personaOutcome: 'unchanged',
+                  personaMatchedFloors: item.matchedFloors.length,
+                },
+              });
+              continue;
+            }
+
+            const { data: gatedYaml, report } = auditAndCleanPersonaYaml(parsed, { characterName: item.name, knownNames });
+            if (!gatedYaml) continue;
+            const mergedYaml = item.base?.yaml
+              ? mergePersonaYamlPatch(item.base.yaml, gatedYaml, {
+                  dictionary: dictionary(),
+                  tier: item.tier,
+                  lockBackground: item.lockBackground,
+                  lockGlobal: item.lockGlobal,
+                  preserveBaseline: item.hasRichBaseline,
+                })
+              : mergePersonaYamlPatch(null, gatedYaml, { dictionary: dictionary(), tier: item.tier });
+            const renderedText = renderFullPersonaYaml(mergedYaml);
+            if (!renderedText.trim()) continue;
+
+            const id = item.base?.id ?? sha256(['persona2', item.canonKey]).slice(0, 24);
+            const versionId = makeId('persona-v2-snap');
+            const previousVersionId = item.existing?.versionId ?? null;
+            await transact(async () => {
+              check(bound);
+              await bound.write(versionId, { kind: 'persona2-snapshot', profiles: item.existing ? [clone(item.existing)] : [], character: item.name, at: now() });
+              check(bound);
+              const nextProfile = applyPersonaCasting({
+                ...(item.base ?? {}),
+                id,
+                name: item.name,
+                characterId: item.base?.characterId ?? sha256(['persona-character', item.canonKey]).slice(0, 24),
+                aliases: [...new Set([...(item.base?.aliases ?? []), ...item.aliases])].filter(a => foldName(a) !== item.canonKey),
+                tier: item.tier,
+                yaml: mergedYaml,
+                text: renderedText,
+                bindings: item.bindings.length ? item.bindings : (item.base?.bindings ?? []),
+                adoptedFromCanon: item.base?.adoptedFromCanon ?? false,
+                lockBackground: item.base?.lockBackground ?? Boolean(item.bindings.length),
+                lockGlobal: item.base?.lockGlobal ?? false,
+                locked: false,
+                manual: false,
+                deleted: false,
+                through: finalThrough,
+                versionId,
+                evolvedAt: now(),
+                gateReport: report,
+                updatedAt: now(),
+              }, data.castingOverrides);
+              const profiles = upsert(data.profiles, nextProfile);
+              const nextProgress = {
+                ...(data.characterProgress ?? {}),
+                [item.canonKey]: { lastProcessedFloor: finalThrough, dirtyFloors: [], updatedAt: now(), status: 'updated' },
+              };
+              await save({ ...data, profiles, characterProgress: nextProgress }, bound);
+              await dropSnapshot(bound, previousVersionId);
+            });
+            resultByKey.set(item.canonKey, {
+              name: item.name,
+              status: 'saved',
+              tier: item.tier,
+              through: finalThrough,
+              matchedFloors: item.matchedFloors.length,
+              targetCount: mergedYaml.target_attitudes?.length ?? 0,
+              message: '已更新 YAML',
+            });
+            diagnostic({
+              task: 'persona',
+              phase: 'commit',
+              level: 'success',
+              details: {
+                personaCharacter: item.name,
+                personaTier: item.tier,
+                personaOutcome: 'updated',
+                startIndex,
+                endIndex,
+                personaMatchedFloors: item.matchedFloors.length,
+                personaTargetCount: mergedYaml.target_attitudes?.length ?? 0,
+                gateFixes: report.fixes.length,
+                bleedLifted: report.bleedLifted.length,
+                elapsedMs: reqElapsedMs,
+                ...usageFields,
+              },
+            });
+          }
+
           await onProgress?.({ batchSnapshotId, characters: targetNames, characterResults: [...resultByKey.values()] });
         } catch (error) {
           if (error?.code === 'CANCELED') throw error;
-          resultByKey.set(charKey, {
-            name: charName,
-            status: 'failed',
-            error: failureText(error),
-          });
-          const partialResults = [...resultByKey.values()];
-          const errText = failureText(error);
-          if (onProgress) {
-            await onProgress({ batchSnapshotId, characters: targetNames, characterResults: partialResults, error: errText });
-          } else {
-            const failedRow = {
-              id: batchId,
-              kind: 'floor_batch',
-              startIndex,
-              endIndex,
-              status: 'failed',
-              batchSnapshotId,
-              characters: targetNames,
-              characterResults: partialResults,
-              updatedCount: partialResults.filter(r => r.status === 'saved').length,
-              unchangedCount: partialResults.filter(r => r.status === 'unchanged').length,
-              skippedCount: partialResults.filter(r => r.status === 'skipped').length,
-              error: errText,
-              updatedAt: now(),
-            };
-            await transact(async () => {
-              check(bound);
-              const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
-              await save({ ...data, batches: [...filtered, failedRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
-            }).catch(() => {});
-          }
-          const err = error instanceof Error ? error : new Error(String(error));
-          err._personaBatchPartial = { batchSnapshotId, characters: targetNames, characterResults: partialResults };
-          throw err;
+          await recordBatchFailure(packNames, error);
         }
       }
 
