@@ -457,12 +457,14 @@ function compactRecoveryContext(request, targetUnits, providerPayload) {
 
 /** P1 one-request-per-segment orchestration with atomic bundle commits. */
 export class SummaryEngine {
-  constructor({ model, supplementModel=null, staged=false, verified=false, memo2Enabled=false, autoStripRpgBlocks=true, customModules=[], starredFloors=[], excludedTags='', isolateIds=false, packRequests=false, repository, maxInputUnits = 12000, maxSourceUnits = null, requestSafetyUnits = null, outputReserveUnits = null, maxRelevantRecords = 64, requireFloorSummaries = false, stageCrossBatchMerges = false, recoveryEnabled=false, summaryArmor=null, preferBuffered=false, preferStreaming=false, now = () => Date.now() } = {}) {
+  constructor({ model, supplementModel=null, staged=false, verified=false, memo2Enabled=false, autoStripRpgBlocks=true, customModules=[], starredFloors=[], dictionary=null, castingOverrides={}, excludedTags='', isolateIds=false, packRequests=false, repository, maxInputUnits = 12000, maxSourceUnits = null, requestSafetyUnits = null, outputReserveUnits = null, maxRelevantRecords = 64, requireFloorSummaries = false, stageCrossBatchMerges = false, recoveryEnabled=false, summaryArmor=null, preferBuffered=false, preferStreaming=false, now = () => Date.now() } = {}) {
     this.summaryArmor=normalizeSummaryArmor(summaryArmor);
     this.memo2Enabled = Boolean(memo2Enabled) && !staged && !verified;
     this.autoStripRpgBlocks = autoStripRpgBlocks !== false;
     this.customModules = Array.isArray(customModules) ? customModules : [];
     this.starredFloors = Array.isArray(starredFloors) ? starredFloors : [];
+    this.dictionary = dictionary ?? null;
+    this.castingOverrides = castingOverrides && typeof castingOverrides === 'object' ? castingOverrides : {};
     this.excludedTags = String(excludedTags ?? '').split(/[,，\s]+/).map(s=>s.trim()).filter(Boolean);
     this.model = modelInvoker(model,{armor:this.summaryArmor,preferBuffered,preferStreaming,memo2Enabled:this.memo2Enabled});
     this.supplementModel = supplementModel ? modelInvoker(supplementModel,{armor:this.summaryArmor,preferBuffered,preferStreaming}) : this.model;
@@ -610,10 +612,10 @@ export class SummaryEngine {
           const minBatchFloor = batchFloors.length ? Math.min(...batchFloors) : Infinity;
           const existingEventIndex = currentOnly
             ? { items: [], byCode: new Map(), byTitle: new Map() }
-            : buildExistingEventIndex(context.authoritativeRecords ?? {}, visibleSources, null, { maxFloorExclusive: minBatchFloor, limit: 20 });
+            : buildExistingEventIndex(context.authoritativeRecords ?? {}, visibleSources, this.dictionary, { maxFloorExclusive: minBatchFloor, limit: 20 });
           const stateSnapshot = currentOnly
             ? '本次为独立本批正文整理，不附带旧状态快照。'
-            : buildSummaryStateSnapshot(context.authoritativeRecords ?? {}, visibleSources, this.customModules, null, { starredFloors: this.starredFloors, existingEventIndex });
+            : buildSummaryStateSnapshot(context.authoritativeRecords ?? {}, visibleSources, this.customModules, this.dictionary, { starredFloors: this.starredFloors, existingEventIndex, castingOverrides: this.castingOverrides });
           const customRuleText = typeof effectiveRules === 'string'
             ? effectiveRules
             : (typeof effectiveRules?.recordingRules === 'string' ? effectiveRules.recordingRules : '');

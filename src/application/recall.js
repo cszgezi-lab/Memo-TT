@@ -116,8 +116,9 @@ async function inject(payload,{dossierPeople=[],dossierProfiles=[],personaInject
     const source=sceneMessages.find(message=>message.index===request.triggerFloor);
     const mainTurn=request.kind==='main'&&['normal','regenerate','swipe','unknown'].includes(request.type);
     const clock=sceneClockForRequest(messages,sceneMessages,recallQuery,{fallbackDate:(snapshot?.settings??appScope.core.settings).storyDate});
+    const liveCastingOverrides=appScope.state.dynamicPersona?.castingOverrides??{};
     const turnKey=source&&mainTurn?sha256({token,revision,index:source.index,hash:source.hash,version:source.version,
-      query,context,characterContext,sceneContext,clock,dossierPeople,dossierProfiles}):null;
+      query,context,characterContext,sceneContext,playerSpeaker,castingOverrides:liveCastingOverrides,clock,dossierPeople,dossierProfiles}):null;
     const previous=rewriting&&turnKey&&lastTurnRecall?.key===turnKey?lastTurnRecall.result:null;
     if(!rewriting&&mainTurn)lastTurnRecall=null;
     if(!sourceQuery)preparation.mark('sourceMs');

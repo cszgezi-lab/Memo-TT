@@ -4,7 +4,7 @@ import { buildDictionary, dictionaryQuery,enrichRetrievalMetadata } from './prod
 import { fullSearchText, narrativeText, recordTitle, sourceFloors, sourceLabel, stateLabel, awarenessLabel, viaLabel, relationLabel, epistemicLabel, fieldLabel,scopeLabel,compactAwarenessText } from './product-narrative.js';
 import { hasStoryTime, storyDateOf } from './temporal.js';
 import { coveredRecallRecord, recallSelectionReason, nameOnlyRecallCandidates, coverLocalQuestionParts, coverLocalQuestionPartsAsync, recallActorFilter, recallRelationshipScope, structuredRecallMatch, hasSubstantiveRecallMatch, extractSceneSignals, classifyPersonIntent } from './product-recall-packing.js';
-import { factValue, factImportance, fullCharacterGroups, currentAttributeRecords, awarenessSubjectLabel, characterRecordSubjects, explicitSubjectNames, PERSON_RECORD_CATEGORIES, factKey,numericFactProjection } from './product-person-profiles.js';
+import { factValue, factImportance, fullCharacterGroups, currentAttributeRecords, awarenessSubjectLabel, characterRecordSubjects, explicitSubjectNames, PERSON_RECORD_CATEGORIES, factKey, numericFactProjection, healFactRecordForDisplay } from './product-person-profiles.js';
 import {foldName} from './persona-identity.js';
 import {markMemoryStates,memoryHistoryIntent} from './memory-current-state.js';
 import { compileEventPacket } from './product-event-packet.js';
@@ -135,6 +135,9 @@ function* memoryCardSteps(records = {}, { hidden = [], knowledge = [], includeAw
       const awareness = category==='awarenessChanges'?[record]:associated.filter(a=>category!=='events'||awarenessAssociationSupported(a,record));
       const followUps = followUpsFor(refIds).filter(a => a.id !== record.id);
       const rawCopy = clone(record);
+      if (category === 'entityFactChanges') {
+        Object.assign(rawCopy, healFactRecordForDisplay(rawCopy));
+      }
       if (rawCopy.memo2Version === 2 && ['entityFactChanges', 'personaChanges', 'performanceHints'].includes(category)) {
         if (typeof rawCopy.temporal?.occurredAt === 'string') {
           rawCopy.temporal = { ...rawCopy.temporal, occurredAt: extractLatestPointTime(rawCopy.temporal.occurredAt) };

@@ -24,8 +24,8 @@ import { consolidateEvolvingEvents } from './memo2-schema.js';
 
 const PRONOUN_NOISE_RE = /^(?:我|你|他|她|它|我们|你们|他们|她们|众人|全员|公开|所有人|大家|旁人|路人|未知|无|全局|user|assistant|system|narrator|旁白)$/iu;
 
-// Generic unnamed occupation / group labels without individual dossiers default toward `mob` (龙套)
-const GENERIC_MOB_TITLE_RE = /(?:组长|队长|参谋|店员|服务员|司机|保安|执事|大叔|老住持|长辈|主管|精锐|雇员|男女生|男生|女生|弟子|护卫|侍女|士兵|警员|医生|护士|僧人|随从|手下|伙计|摊主|掌柜|值班员|哨兵|船员|乘客|游客|记者)$/u;
+// Generic unnamed occupation / group labels without recurring narrative depth default toward `mob` (龙套)
+const GENERIC_MOB_TITLE_RE = /(?:组长|队长|参谋|店员|服务员|跑堂|小二|司机|保安|门卫|看门人|执事|大叔|老住持|长辈|主管|精锐|雇员|男女生|男生|女生|弟子|护卫|侍女|士兵|警员|衙役|兵丁|家丁|丫鬟|医生|护士|僧人|随从|手下|伙计|摊主|掌柜|值班员|哨兵|船员|乘客|游客|记者)$/u;
 
 const LLM_ROLE_PRIOR = Object.freeze({
   lead: 26,
@@ -123,14 +123,14 @@ export function analyzeCharacterAutoRoles(cardsOrRecords = [], {
   };
 
   const recordFloors = (b, card) => {
-    const fl = sourceFloors(card);
-    for (const f of fl) {
-      if (Number.isInteger(f) && f >= 0) {
-        if (f > b.latestFloor) b.latestFloor = f;
-        b.windows.add(Math.floor(f / 50));
-      }
-    }
-    return fl.length ? Math.max(...fl) : -1;
+    const fl = sourceFloors(card).filter(f => Number.isInteger(f) && f >= 0);
+    if (!fl.length) return -1;
+    const maxF = Math.max(...fl);
+    if (maxF > b.latestFloor) b.latestFloor = maxF;
+    // Count 1 narrative window per batch card occurrence (using latest floor of that batch card)
+    // so a merged multi-hundred-floor storyline never inflates 1 appearance into 20 windows.
+    b.windows.add(Math.floor(maxF / 50));
+    return maxF;
   };
 
 function splitCleanActorNames(raw) {
@@ -147,11 +147,10 @@ function splitCleanActorNames(raw) {
       const b = ensure(p);
       if (!b) continue;
       b.eventIds.add(ev.id || ev.eventKey || ev.title);
-      for (const f of ev.sourceFloors ?? sourceFloors(ev)) {
-        if (Number.isInteger(f) && f >= 0) {
-          if (f > b.latestFloor) b.latestFloor = f;
-          b.windows.add(Math.floor(f / 50));
-        }
+      const fl = (ev.sourceFloors ?? sourceFloors(ev)).filter(f => Number.isInteger(f) && f >= 0);
+      if (fl.length) {
+        const maxF = Math.max(...fl);
+        if (maxF > b.latestFloor) b.latestFloor = maxF;
       }
     }
   }
@@ -212,6 +211,10 @@ function splitCleanActorNames(raw) {
         recordFloors(b, c);
       }
     } else if (c.category === 'events') {
+      for (const p of splitCleanActorNames(c.participants)) {
+        const b = ensure(p);
+        if (b) recordFloors(b, c);
+      }
       for (const q of c.keyDialogues ?? []) {
         for (const sp of explicitSubjectNames(q?.speaker)) {
           const b = ensure(sp);
@@ -235,10 +238,10 @@ function splitCleanActorNames(raw) {
     const voiceDepth = b.personaCount + b.ownDialogueCount;
     const priorBonus = b.inferredRole ? (LLM_ROLE_PRIOR[b.inferredRole] ?? 0) : 0;
     const score = eventCount * 3.5
-      + distinctWindows * 4
-      + factCount * 3
-      + relCount * 6
-      + Math.min(8, voiceDepth) * 2
+      + Math.min(12, distinctWindows) * 3
+      + factCount * 4.5
+      + relCount * 7
+      + Math.min(12, voiceDepth) * 2.8
       + Math.min(5, b.threadCount) * 1.8
       + priorBonus;
     scored.push({ ...b, eventCount, distinctWindows, factCount, relCount, voiceDepth, score });
@@ -261,7 +264,10 @@ function splitCleanActorNames(raw) {
 
     let autoRole = 'mob';
     const hasOwnDossier = item.factCount > 0 || item.relCount > 0 || item.voiceDepth > 0;
-    const genericMobTitle = !hasOwnDossier && GENERIC_MOB_TITLE_RE.test(item.name);
+    const genericMobTitle =
+      !['lead', 'core', 'support'].includes(item.inferredRole) &&
+      GENERIC_MOB_TITLE_RE.test(item.name) &&
+      (!hasOwnDossier || (item.relCount === 0 && item.voiceDepth === 0 && item.factCount <= 1 && item.eventCount <= 1 && item.distinctWindows <= 1));
 
     if (isPlayer) {
       autoRole = 'lead';
@@ -277,7 +283,10 @@ function splitCleanActorNames(raw) {
       !genericMobTitle &&
       (item.inferredRole === 'core' && (hasOwnDossier || item.eventCount >= 2) ||
         (autoCoreCount < 12 && (totalEvents >= 8
-          ? item.score >= Math.max(36, topScore * 0.25) && (item.distinctWindows >= 3 || item.relCount >= 2) && (item.factCount >= 3 || item.relCount >= 1 || item.eventCount >= 6)
+          ? item.score >= Math.max(36, topScore * 0.22) &&
+            (item.distinctWindows >= 2 || item.relCount >= 2) &&
+            (item.factCount >= 2 || item.relCount >= 1) &&
+            (item.factCount + item.relCount + item.voiceDepth >= 3)
           : item.score >= 13 && (item.factCount >= 2 || item.relCount >= 1 || item.eventCount >= 2))))
     ) {
       autoRole = 'core';

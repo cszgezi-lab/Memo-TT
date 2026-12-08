@@ -19,7 +19,17 @@ export function healFactRecordForDisplay(record){
   if(!isTimestampSplitFact(record))return record;
   const k=String(factKey(record)??'').trim(),v=String(factValue(record)??'').trim();
   const healedVal=`${k}:${v}`;
-  return {...record,field:'阶段状态',...(record.fieldKey?{fieldKey:'阶段状态'}:{}),to:healedVal,description:`${factSubject(record)} · 阶段状态：${healedVal}`};
+  return {
+    ...record,
+    field:'阶段状态',
+    ...(Object.hasOwn(record,'key')?{key:'阶段状态'}:{}),
+    ...(record.fieldKey?{fieldKey:'阶段状态'}:{}),
+    ...(Object.hasOwn(record,'fieldLabel')?{fieldLabel:'阶段状态'}:{}),
+    to:healedVal,
+    ...(Object.hasOwn(record,'value')?{value:healedVal}:{}),
+    ...(Object.hasOwn(record,'newValue')?{newValue:healedVal}:{}),
+    description:`${factSubject(record)} · 阶段状态：${healedVal}`,
+  };
 }
 
 export function cashUnit(record){

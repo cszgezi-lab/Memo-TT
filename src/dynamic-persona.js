@@ -1258,6 +1258,8 @@ export function createDynamicPersona({settings,getWorkspace,readRange,historyTai
     return {status:'bound',alias,targetId,merged:false};
   }
   async function setCasting(name,patch){
+    const live=getWorkspace();
+    if(!disposed&&live?.isCurrent()&&(!ready||currentWorkspace!==live))await load({savedOnly:true});
     check();const bound=currentWorkspace;name=String(name??'').trim();personaAliases([name]);
     if(!name)throw new Error('请选择人物');
     const applyPatch=()=>{
@@ -1277,6 +1279,12 @@ export function createDynamicPersona({settings,getWorkspace,readRange,historyTai
     });
   }
   async function syncAutoCastings({cards=[],dictionary:dictOverride=null,playerName=''}={}){
+    if(disposed)return;
+    const live=getWorkspace();
+    if(!live?.isCurrent())return;
+    if(!ready||currentWorkspace!==live){
+      try{await load({savedOnly:true});}catch{return;}
+    }
     if(disposed||!ready||!currentWorkspace?.isCurrent())return;
     const bound=currentWorkspace;
     const roleMap=analyzeCharacterAutoRoles(cards,{

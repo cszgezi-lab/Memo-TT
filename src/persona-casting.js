@@ -1,13 +1,14 @@
 import {foldName} from './persona-identity.js';
 
 export const PERSONA_GENDERS=Object.freeze({unknown:'性别未注明',female:'女',male:'男',nonbinary:'非二元',other:'其他'});
-export const PERSONA_ROLES=Object.freeze({unknown:'定位未注明',lead:'主角',core:'主要角色',support:'配角',guest:'客串',mob:'龙套'});
+export const PERSONA_ROLES=Object.freeze({unknown:'自动分析定位',lead:'主角',core:'主要角色',support:'配角',guest:'客串',mob:'龙套'});
 export const PERSONA_ROLE_WEIGHTS=Object.freeze({lead:5,core:4,support:3,unknown:2,guest:2,mob:1});
-export const PERSONA_CASTING_RULE='可选casting={gender:unknown/female/male/nonbinary/other,role:unknown/lead/core/support/guest/mob,playerControlled:boolean,evidence:{floor,quote}}。只依据原文明确性别、剧情定位或玩家归属，不凭姓名、代词、职业或恋爱对象猜性别/主角；quote须逐字含正式姓名。缺依据不输出。此限制同样适用于text/updates/noteUpdates，不能元数据留unknown却在正文猜写男性/女性、年龄或玩家身份；未知不必填占位。previous.casting.manual中的人工指定不能覆盖。';
+// Keep byte-exact with v1..v16 saved dynamic-persona request fingerprints.
+export const PERSONA_CASTING_RULE='可选casting={gender:unknown/female/male/nonbinary/other,role:unknown/lead/core/support/guest,playerControlled:boolean,evidence:{floor,quote}}。只依据原文明确性别、剧情定位或玩家归属，不凭姓名、代词、职业或恋爱对象猜性别/主角；quote须逐字含正式姓名。缺依据不输出。此限制同样适用于text/updates/noteUpdates，不能元数据留unknown却在正文猜写男性/女性、年龄或玩家身份；未知不必填占位。previous.casting.manual中的人工指定不能覆盖。';
 export function personaCasting(value={}){
   return {gender:Object.hasOwn(PERSONA_GENDERS,value?.gender)?value.gender:'unknown',role:Object.hasOwn(PERSONA_ROLES,value?.role)?value.role:'unknown',playerControlled:value?.playerControlled===true,manual:{...(value?.manual??{})}};
 }
-export function personaAttentionWeight(value){const c=personaCasting(value);return c.playerControlled?1:(PERSONA_ROLE_WEIGHTS[c.role]??2);}
+export function personaAttentionWeight(value){const c=personaCasting(value);return c.playerControlled?1:({lead:4,core:3,support:2,unknown:2,guest:1,mob:1}[c.role]??2);}
 export function characterMemoryWeight(value){const c=personaCasting(value);return (c.playerControlled||c.role==='lead')?5:(PERSONA_ROLE_WEIGHTS[c.role]??2);}
 // Allocate supplemental memory rows, not story truth. Every represented person
 // receives one before weighted extra slots; raw source and baseline are intact.
@@ -38,6 +39,16 @@ export function editPersonaCasting(prior,patch){
   }
   for(const key of ['gender','role','playerControlled'])if(Object.hasOwn(patch??{},key)){
     if(key==='gender'&&!Object.hasOwn(PERSONA_GENDERS,patch[key])||key==='role'&&!Object.hasOwn(PERSONA_ROLES,patch[key])||key==='playerControlled'&&typeof patch[key]!=='boolean')throw new Error('角色性别或定位不正确');
+    if(key==='role'&&patch.role==='unknown'){
+      delete next.manual.role;
+      next.role=Object.hasOwn(PERSONA_ROLES,patch.autoRole)&&patch.autoRole!=='unknown'?patch.autoRole:'unknown';
+      continue;
+    }
+    if(key==='gender'&&patch.gender==='unknown'){
+      delete next.manual.gender;
+      next.gender='unknown';
+      continue;
+    }
     next[key]=patch[key];next.manual[key]=true;
   }
   return next;
