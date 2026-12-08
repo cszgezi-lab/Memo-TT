@@ -581,6 +581,8 @@ export function createDynamicPersona({
     preloadedMessages = null,
     recordStandaloneBatch = true,
     parentController = null,
+    stepIndex = 0,
+    stepTotal = 0,
   } = {}) {
     if (!ready && getWorkspace()?.isCurrent()) await load({ savedOnly: false });
     check();
@@ -598,7 +600,7 @@ export function createDynamicPersona({
     };
 
     try {
-      return await log('persona', async run => {
+      const executeSculpt = async run => {
         const config = clone(settings());
         const apiClient = client(); // Verify API configured before work
         lastIndex = await historyTail();
@@ -719,8 +721,31 @@ export function createDynamicPersona({
               maxTokens,
             });
 
+        const reqStartedAt = now();
+        diagnostic({
+          ...(run ? { run } : {}),
+          task: 'persona',
+          phase: 'request',
+          level: 'info',
+          details: {
+            startIndex: minStart,
+            endIndex: maxEnd,
+            personaCharacter: canonName,
+            personaTier: tier,
+            personaMatchedFloors: matchedFloors.length,
+            ...(stepIndex > 0 ? { personaStepIndex: stepIndex, personaStepTotal: stepTotal } : {}),
+            modelRole: 'dynamicPersona',
+          },
+        });
         const reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
         guard();
+        const reqElapsedMs = Math.max(0, now() - reqStartedAt);
+        const usage = reply?.usage ?? {};
+        const usageFields = {
+          ...(Number.isSafeInteger(usage.prompt_tokens) ? { promptTokens: usage.prompt_tokens } : {}),
+          ...(Number.isSafeInteger(usage.completion_tokens) ? { completionTokens: usage.completion_tokens } : {}),
+          ...(Number.isSafeInteger(usage.total_tokens) ? { totalTokens: usage.total_tokens } : {}),
+        };
         const rawText = extractLlmText(reply);
         if (UNSAFE_RE.test(rawText)) throw personaValidationError('unsafe_text', { character: canonName });
 
@@ -764,6 +789,23 @@ export function createDynamicPersona({
             const profiles = existing ? data.profiles : upsert(data.profiles, base);
             const nextBatches = recordStandaloneBatch ? [...data.batches.slice(-49), batchRow] : data.batches;
             await save({ ...data, profiles, characterProgress: nextProgress, batches: nextBatches }, bound);
+          });
+          diagnostic({
+            ...(run ? { run } : {}),
+            task: 'persona',
+            phase: 'skipped',
+            level: 'info',
+            details: {
+              startIndex: minStart,
+              endIndex: maxEnd,
+              personaCharacter: canonName,
+              personaTier: tier,
+              personaOutcome: 'unchanged',
+              personaMatchedFloors: matchedFloors.length,
+              ...(stepIndex > 0 ? { personaStepIndex: stepIndex, personaStepTotal: stepTotal } : {}),
+              elapsedMs: reqElapsedMs,
+              ...usageFields,
+            },
           });
           view = { ...view, status: 'saved', message: `「${canonName}」在 ${minStart}–${maxEnd} 楼无实质性格或态度转变，原 YAML 档案保持不动` };
           emit();
@@ -850,11 +892,24 @@ export function createDynamicPersona({
         });
 
         diagnostic({
-          run,
+          ...(run ? { run } : {}),
           task: 'persona',
           phase: 'commit',
           level: 'success',
-          details: { character: canonName, tier, startIndex: minStart, endIndex: maxEnd, matchedFloors: matchedFloors.length, gateFixes: report.fixes.length, bleedLifted: report.bleedLifted.length },
+          details: {
+            personaCharacter: canonName,
+            personaTier: tier,
+            personaOutcome: 'updated',
+            startIndex: minStart,
+            endIndex: maxEnd,
+            personaMatchedFloors: matchedFloors.length,
+            personaTargetCount: mergedYaml.target_attitudes?.length ?? 0,
+            ...(stepIndex > 0 ? { personaStepIndex: stepIndex, personaStepTotal: stepTotal } : {}),
+            gateFixes: report.fixes.length,
+            bleedLifted: report.bleedLifted.length,
+            elapsedMs: reqElapsedMs,
+            ...usageFields,
+          },
         });
         view = { ...view, status: 'saved', message: `已完成「${canonName}」（${tier}）YAML 深度演进（依据至第 ${finalThrough} 楼）` };
         emit();
@@ -868,7 +923,8 @@ export function createDynamicPersona({
           gateReport: report,
           message: view.message,
         };
-      });
+      };
+      return recordStandaloneBatch ? await log('persona', executeSculpt) : await executeSculpt(null);
     } catch (error) {
       if (bound === currentWorkspace && bound?.isCurrent()) {
         view = {
@@ -901,6 +957,11 @@ export function createDynamicPersona({
       const k = foldName(p.name);
       if (!pool.has(k)) pool.set(k, { name: p.name, key: k, weight: p.tier === 'T1' ? 5 : p.tier === 'T2' ? 4 : 3, latestFloor: p.through ?? 0 });
     }
+    const starSet = new Set(
+      (starredFloors() ?? []).map(s => (typeof s === 'number' ? s : s?.floorIndex)).filter(Number.isInteger)
+    );
+    const spanFloors = rawMessages.length;
+    const minHits = spanFloors >= 15 ? 2 : 1;
     const ranked = [];
     for (const item of pool.values()) {
       const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === item.key);
@@ -914,13 +975,14 @@ export function createDynamicPersona({
         excludedTags,
         maxChars: 2400,
       });
-      if (matchedFloors.length > 0) {
+      const hasStar = matchedFloors.some(f => starSet.has(f));
+      if (matchedFloors.length >= minHits || (matchedFloors.length > 0 && hasStar)) {
         ranked.push({ ...item, hits: matchedFloors.length });
       }
     }
     return ranked
       .sort((a, b) => b.weight - a.weight || b.hits - a.hits || b.latestFloor - a.latestFloor)
-      .slice(0, 8)
+      .slice(0, 5)
       .map(x => x.name);
   }
 
@@ -958,11 +1020,24 @@ export function createDynamicPersona({
       view = { ...view, status: 'running', message: `正在读取 ${startIndex}–${endIndex} 楼正文并识别活跃角色…`, failureDetails: null };
       emit();
 
+      const batchStartedAt = now();
       const rawMessages = await readFloorsMerged(Math.max(0, startIndex - 1), endIndex, guard);
       const targetNames = resolveBatchCharacters(rawMessages, {
         explicitCharacters: batchSpec.characters,
         roles: roleMapNow(),
         config,
+      });
+      diagnostic({
+        task: 'persona',
+        phase: 'plan',
+        level: 'info',
+        details: {
+          startIndex,
+          endIndex,
+          personaPeople: targetNames.length,
+          plannedRequests: targetNames.length,
+          ...(targetNames.length ? { personaCharacters: targetNames.join('、') } : {}),
+        },
       });
 
       // Capture pre-batch rollback snapshot once before any profile in this batch mutates
@@ -1032,6 +1107,8 @@ export function createDynamicPersona({
             preloadedMessages: rawMessages,
             recordStandaloneBatch: false,
             parentController: controller,
+            stepIndex: i + 1,
+            stepTotal: targetNames.length,
           });
           resultByKey.set(charKey, {
             name: r?.name ?? charName,
@@ -1101,6 +1178,20 @@ export function createDynamicPersona({
         check(bound);
         const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
         await save({ ...data, batches: [...filtered, savedRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
+      });
+      diagnostic({
+        task: 'persona',
+        phase: 'complete',
+        level: 'success',
+        details: {
+          startIndex,
+          endIndex,
+          personaPeople: targetNames.length,
+          personaUpdated: savedRow.updatedCount,
+          personaUnchanged: savedRow.unchangedCount,
+          personaSkipped: savedRow.skippedCount,
+          elapsedMs: Math.max(0, now() - batchStartedAt),
+        },
       });
       view = {
         ...view,
