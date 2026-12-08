@@ -944,31 +944,47 @@ export function createDynamicPersona({
     }
   }
 
-  function resolveBatchCharacters(rawMessages, { explicitCharacters = [], roles = roleMapNow(), config = settings() } = {}) {
+  function resolveBatchCharacters(rawMessages, {
+    explicitCharacters = [],
+    roles = roleMapNow(),
+    wb = null,
+    startIndex = 0,
+    endIndex = Infinity,
+    config = settings(),
+  } = {}) {
     if (Array.isArray(explicitCharacters) && explicitCharacters.length) {
       return [...new Set(explicitCharacters.map(s => String(s ?? '').trim()).filter(Boolean))];
     }
     const excludedTags = String(config.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
     const pool = new Map();
     for (const r of roles.values()) {
-      if (r.weight < 3 || isPlayerCharacter(r.name)) continue;
-      pool.set(r.key, { name: r.name, key: r.key, weight: r.weight, latestFloor: r.latestFloor ?? 0 });
+      if (r.weight < 2 || isPlayerCharacter(r.name)) continue;
+      pool.set(r.key, { name: r.name, key: r.key, weight: r.weight, latestFloor: r.latestFloor ?? 0, source: 'role' });
     }
     for (const p of data.profiles) {
       if (!p || p.deleted || p.locked || isPlayerCharacter(p.name)) continue;
       const k = foldName(p.name);
-      if (!pool.has(k)) pool.set(k, { name: p.name, key: k, weight: p.tier === 'T1' ? 5 : p.tier === 'T2' ? 4 : 3, latestFloor: p.through ?? 0 });
+      if (!pool.has(k)) pool.set(k, { name: p.name, key: k, weight: p.tier === 'T1' ? 5 : p.tier === 'T2' ? 4 : 3, latestFloor: p.through ?? 0, source: 'profile' });
     }
+    // Also consider classified worldbook cast members who haven't been indexed by memory summary yet
+    for (const [k, group] of wb?.byOwner?.entries?.() ?? []) {
+      if (!group?.name || pool.has(k) || isPlayerCharacter(group.name)) continue;
+      pool.set(k, { name: group.name, key: k, weight: 2, latestFloor: 0, source: 'worldbook' });
+    }
+
     const starSet = new Set(
       (starredFloors() ?? []).map(s => (typeof s === 'number' ? s : s?.floorIndex)).filter(Number.isInteger)
     );
-    const spanFloors = rawMessages.length;
-    const minHits = spanFloors >= 15 ? 2 : 1;
+    const inRangeMessages = rawMessages.filter(m => Number.isInteger(m?.index) && m.index >= startIndex && m.index <= endIndex);
+    const spanFloors = inRangeMessages.length || rawMessages.length;
+    const residentMinHits = spanFloors >= 15 ? 2 : 1;
+    const breakoutMinHits = roles.size === 0 ? residentMinHits : Math.max(residentMinHits, spanFloors >= 15 ? 4 : 2);
+
     const ranked = [];
     for (const item of pool.values()) {
       const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === item.key);
       if (existing?.locked) continue;
-      const { matchedFloors } = extractCharacterSceneClips(rawMessages, {
+      const { matchedFloors } = extractCharacterSceneClips(inRangeMessages, {
         characterName: item.name,
         aliases: existing?.aliases ?? [],
         starredFloors: starredFloors(),
@@ -977,14 +993,17 @@ export function createDynamicPersona({
         excludedTags,
         maxChars: 2400,
       });
+      if (!matchedFloors.length) continue;
       const hasStar = matchedFloors.some(f => starSet.has(f));
-      if (matchedFloors.length >= minHits || (matchedFloors.length > 0 && hasStar)) {
-        ranked.push({ ...item, hits: matchedFloors.length });
+      const requiredHits = item.weight >= 3 ? residentMinHits : breakoutMinHits;
+      if (matchedFloors.length >= requiredHits || (item.weight >= 3 && hasStar)) {
+        const batchScore = matchedFloors.length * 3 + item.weight * 2 + (hasStar ? 8 : 0);
+        ranked.push({ ...item, hits: matchedFloors.length, batchScore });
       }
     }
     return ranked
-      .sort((a, b) => b.weight - a.weight || b.hits - a.hits || b.latestFloor - a.latestFloor)
-      .slice(0, 5)
+      .sort((a, b) => b.batchScore - a.batchScore || b.hits - a.hits || b.weight - a.weight || b.latestFloor - a.latestFloor)
+      .slice(0, 12)
       .map(x => x.name);
   }
 
@@ -1027,6 +1046,9 @@ export function createDynamicPersona({
       const targetNames = resolveBatchCharacters(rawMessages, {
         explicitCharacters: batchSpec.characters,
         roles: roleMapNow(),
+        wb,
+        startIndex,
+        endIndex,
         config,
       });
       const resultByKey = new Map(priorResults.map(r => [foldName(r.name), r]));
