@@ -1029,13 +1029,41 @@ export function createDynamicPersona({
         roles: roleMapNow(),
         config,
       });
-      const PACK_SIZE = 5;
       const resultByKey = new Map(priorResults.map(r => [foldName(r.name), r]));
       const pendingNames = targetNames.filter(name => {
         const already = resultByKey.get(foldName(name));
         return !(skipCompletedInBatch && already && ['saved', 'unchanged', 'skipped'].includes(already.status));
       });
-      const expectedCalls = pendingNames.length ? Math.ceil(pendingNames.length / PACK_SIZE) : 0;
+      // Adaptive pack size: full-bootstrap / canon-analysis-creation characters use 3/call to prevent
+      // max_tokens truncation; lightweight sparse-patch evolution characters pack up to 5/call!
+      const isHeavyChar = name => {
+        const k = foldName(name);
+        const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === k);
+        if (!existing?.yaml) {
+          const canonItem = (worldbook.extractAdoptableCanonCards?.(wb) ?? []).find(a => a.ownerKey === k);
+          if (!canonItem) return true; // full bootstrap from scratch
+          return !canonItem.yaml?.canon_analysis;
+        }
+        return false;
+      };
+      const packs = [];
+      let curPack = [];
+      let curLimit = 5;
+      for (const name of pendingNames) {
+        const heavy = isHeavyChar(name);
+        const nextLimit = heavy ? 3 : curLimit;
+        if (curPack.length >= nextLimit) {
+          packs.push(curPack);
+          curPack = [name];
+          curLimit = heavy ? 3 : 5;
+        } else {
+          curPack.push(name);
+          curLimit = nextLimit;
+        }
+      }
+      if (curPack.length) packs.push(curPack);
+
+      const expectedCalls = packs.length;
       diagnostic({
         task: 'persona',
         phase: 'plan',
@@ -1130,10 +1158,12 @@ export function createDynamicPersona({
         throw err;
       };
 
-      // Execute pending characters in packed multi-character calls (up to 5 characters per 1 API call!)
-      for (let packStart = 0; packStart < pendingNames.length; packStart += PACK_SIZE) {
+      // Execute pending characters in adaptive packed calls (3/call for heavy bootstrap, 5/call for sparse patch!)
+      let processedOffset = 0;
+      for (const packNames of packs) {
         guard();
-        const packNames = pendingNames.slice(packStart, packStart + PACK_SIZE);
+        const packStart = processedOffset;
+        processedOffset += packNames.length;
 
         // Single-character pack uses the direct single-character path (1 API call)
         if (packNames.length === 1) {
@@ -1317,8 +1347,15 @@ export function createDynamicPersona({
           const rawText = extractLlmText(reply);
           if (UNSAFE_RE.test(rawText)) throw personaValidationError('unsafe_text', { character: packLabel });
 
-          const parsedList = parsePersona2BatchYaml(rawText);
+          const finishReason = reply?.choices?.[0]?.finish_reason;
+          const isTruncated = finishReason === 'length' || finishReason === 'max_tokens';
+          let parsedList = parsePersona2BatchYaml(rawText);
           if (!parsedList || !parsedList.length) throw personaValidationError('invalid_yaml', { character: packLabel });
+          // If the provider truncated the tail mid-character, salvage all complete preceding characters
+          // and drop only the incomplete tail entry so retrying the batch only re-runs the missing tail!
+          if (isTruncated && parsedList.length > 1) {
+            parsedList = parsedList.slice(0, -1);
+          }
 
           const parsedByKey = new Map();
           for (const entry of parsedList) {
@@ -1326,6 +1363,10 @@ export function createDynamicPersona({
             parsedByKey.set(foldName(resolvedName), entry.parsed);
             parsedByKey.set(foldName(entry.name), entry.parsed);
           }
+
+          const truncatedMissing = isTruncated
+            ? prepared.filter(item => !parsedByKey.has(item.canonKey)).map(item => item.name)
+            : [];
 
           const knownNames = [
             playerName(),
@@ -1342,6 +1383,7 @@ export function createDynamicPersona({
           for (const item of prepared) {
             guard();
             const parsed = parsedByKey.get(item.canonKey);
+            if (!parsed && isTruncated) continue;
             const finalThrough = Math.max(item.base?.through ?? 0, endIndex, ...(item.matchedFloors.length ? item.matchedFloors : [0]));
             if (!parsed || (parsed.status === 'unchanged' && item.base)) {
               await transact(async () => {
@@ -1459,6 +1501,12 @@ export function createDynamicPersona({
           }
 
           await onProgress?.({ batchSnapshotId, characters: targetNames, characterResults: [...resultByKey.values()] });
+          if (truncatedMissing.length) {
+            throw Object.assign(
+              new Error(`模型输出达上限被截断，已先保存前 ${prepared.length - truncatedMissing.length} 位完整角色；未完成角色（${truncatedMissing.join('、')}）可直接点击「重试本批」续跑`),
+              { code: 'MODEL_OUTPUT_TRUNCATED', details: { finishReason, truncated: true, modelRole: 'dynamicPersona' } },
+            );
+          }
         } catch (error) {
           if (error?.code === 'CANCELED') throw error;
           await recordBatchFailure(packNames, error);

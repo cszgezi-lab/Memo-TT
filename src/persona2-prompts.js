@@ -332,11 +332,18 @@ export function buildPersonaBatchRequest({
 
   const system = [
     basePrompt,
-    `打包多角色协同规范（单次调用同时处理 ${items.length} 位角色，严格隔离防串戏）：`,
+    `打包多角色【填表式增量补丁】规范（单次调用处理 ${items.length} 位角色，极简输出防截断、严格隔离防串戏）：`,
     `1. 角色之间完全独立分析与输出：把甲的性格、声口、示范台词与对象态度严格留在甲名下，避免串入乙。`,
-    `2. 对「增量演进」角色：未变字段直接省略由程序自动保留；有完善底稿的角色遵守保护原设原则，不清空缩略原字段，仅以新增演进子键、微调或补全缺失的 acting_archetype / canon_analysis 体现变化；无实质转变时直接输出 status: unchanged 与简短 reason。`,
-    `3. 对「初次建基」角色：按其档位输出完整客观档案（T1/T2 另附独立 canon_analysis + 演绎出口）与 target_attitudes。`,
-    `4. 输出格式：只输出一段合法 YAML 代码块（用 \`\`\`yaml 包裹），顶层键固定为 characters 列表，每项以 \`- name: 角色正式姓名\` 开头，附 \`status: updated\`（及对应区块 character_profile / expression_guide / canon_analysis / target_attitudes）或 \`status: unchanged\`（及 reason）。不要输出额外解释前言。`,
+    `2. 对「增量演进」角色采用【填表式稀疏补丁】（\`status: patch\`）：像填表一样只填本批真正发生变动或缺失的格子，未变字段一律不写（程序自动完整保留原底稿，切勿重抄原档案！）；每位演进角色通常只需输出 5~18 行；若无实质转变直接输出 \`status: unchanged\` 与一句 \`reason\`。可用稀疏槽位（全部选填，按需填写）：`,
+    `   - \`acting_archetype:\`（\`tags: [标签1, 标签2]\` + \`flavor: 一句反差落点白描\`，去脸谱化说明由程序自动补齐，无需重复写 note）`,
+    `   - \`add_core_traits:\`（如 \`本局演进: ...\`）`,
+    `   - \`add_speaking_habits:\`（如 \`本局微调: ...\`）`,
+    `   - \`add_positive_examples:\`（列表，只补 1~2 条本批新诞生的鲜活切片）`,
+    `   - \`add_boundaries:\`（列表，仅新出现明确边界时填）`,
+    `   - \`add_canon_analysis:\`（如新增心理因果分组或 \`本局心理演进\` / \`演绎出口\`）`,
+    `   - \`target_attitudes:\`（按交互对象列表填写 \`target / address / stance / voice_shift / public_vs_private\`）`,
+    `3. 对「初次建基」角色（\`status: updated\`）：按其档位输出简洁完整的 \`character_profile\`、\`expression_guide\`（T1/T2 另附独立 \`canon_analysis\` + \`演绎出口\`）与 \`target_attitudes\`。`,
+    `4. 输出格式：只输出一段合法 YAML 代码块（用 \`\`\`yaml 包裹），顶层键固定为 \`characters:\` 列表，每项以 \`- name: 角色正式姓名\` 开头，紧跟 \`status: patch\` / \`status: updated\` / \`status: unchanged\`。不要输出解释前言。`,
   ].join('\n\n');
 
   const sections = items.map((item, idx) => {
@@ -382,7 +389,7 @@ export function buildPersonaBatchRequest({
   });
 
   const user = [
-    `请一次性打包处理${rangeLabel}的以下 ${items.length} 位活跃角色，严格按 \`characters:\` 列表分别输出每位角色的演进补丁或建基 YAML（无实质变化者标 \`status: unchanged\`）：`,
+    `请按【填表式增量补丁】一次性打包处理${rangeLabel}的以下 ${items.length} 位活跃角色：仅填写有真实演进或待补齐的槽位，未变字段一律省略（不重抄底稿），无实质变化者直接标 \`status: unchanged\`：`,
     ...sections,
   ].join('\n\n---\n\n');
 

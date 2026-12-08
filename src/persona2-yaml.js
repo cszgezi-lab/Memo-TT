@@ -435,12 +435,70 @@ function normalizePersonaDoc(doc) {
   const profileRaw = doc.character_profile ?? doc.character_info ?? doc.人物档案 ?? null;
   const personalityRaw = doc.character_personality ?? null;
   let exprRaw = doc.expression_guide ?? doc.表现指导 ?? null;
-  const canonRaw = doc.canon_analysis ?? doc.persona_analysis ?? doc.原作解析 ?? doc.人物解析 ?? null;
+  let canonRaw = doc.canon_analysis ?? doc.persona_analysis ?? doc.原作解析 ?? doc.人物解析 ?? null;
   const targetsRaw = doc.target_attitudes ?? doc.relational_registers ?? doc.对象态度 ?? doc.分对象表现 ?? [];
 
-  const profile = profileRaw && typeof profileRaw === 'object' && !Array.isArray(profileRaw)
+  let profile = profileRaw && typeof profileRaw === 'object' && !Array.isArray(profileRaw)
     ? clone(profileRaw)
     : null;
+
+  // Support ultra-compact sparse form-patch keys (填表式增量补丁: 只输出改动槽位，防多角色截断)
+  const ensureProfile = () => (profile ??= {});
+  const ensureExpr = () => (exprRaw = (exprRaw && typeof exprRaw === 'object' && !Array.isArray(exprRaw)) ? clone(exprRaw) : {});
+  const ensureCanon = () => (canonRaw = (canonRaw && typeof canonRaw === 'object' && !Array.isArray(canonRaw)) ? clone(canonRaw) : {});
+
+  const sparseArch = doc.acting_archetype ?? doc.演绎软标签 ?? doc.气韵标签;
+  if (sparseArch !== undefined) {
+    const p = ensureProfile();
+    if (p.acting_archetype === undefined) p.acting_archetype = clone(sparseArch);
+  }
+  const addCore = doc.add_core_traits ?? doc.core_traits_patch ?? doc.性格演进;
+  if (addCore && typeof addCore === 'object' && !Array.isArray(addCore)) {
+    const p = ensureProfile();
+    p.core_traits = { ...(p.core_traits && typeof p.core_traits === 'object' ? p.core_traits : {}), ...clone(addCore) };
+  } else if (typeof addCore === 'string' && addCore.trim()) {
+    const p = ensureProfile();
+    p.core_traits = { ...(p.core_traits && typeof p.core_traits === 'object' ? p.core_traits : {}), 本局演进: addCore.trim() };
+  }
+  const addMotivation = doc.add_motivation ?? doc.motivation_patch ?? doc.动机演进;
+  if (typeof addMotivation === 'string' && addMotivation.trim()) {
+    ensureProfile().motivation = addMotivation.trim();
+  }
+  const addSpeak = doc.add_speaking_habits ?? doc.speaking_habits_patch ?? doc.声口微调;
+  if (addSpeak && typeof addSpeak === 'object' && !Array.isArray(addSpeak)) {
+    const e = ensureExpr();
+    e.speaking_habits = { ...(e.speaking_habits && typeof e.speaking_habits === 'object' ? e.speaking_habits : {}), ...clone(addSpeak) };
+  } else if (typeof addSpeak === 'string' && addSpeak.trim()) {
+    const e = ensureExpr();
+    e.speaking_habits = { ...(e.speaking_habits && typeof e.speaking_habits === 'object' ? e.speaking_habits : {}), 本局微调: addSpeak.trim() };
+  }
+  const addSocial = doc.add_social_and_inner_habits ?? doc.微动作与内心微调;
+  if (addSocial && typeof addSocial === 'object' && !Array.isArray(addSocial)) {
+    const e = ensureExpr();
+    e.social_and_inner_habits = { ...(e.social_and_inner_habits && typeof e.social_and_inner_habits === 'object' ? e.social_and_inner_habits : {}), ...clone(addSocial) };
+  }
+  const addExamples = doc.add_positive_examples ?? doc.add_voice_examples ?? doc.新增示范切片;
+  if (addExamples !== undefined) {
+    const list = normalizeStringList(addExamples);
+    if (list.length) {
+      const e = ensureExpr();
+      e.positive_examples = [...normalizeStringList(e.positive_examples), ...list];
+    }
+  }
+  const addBounds = doc.add_boundaries ?? doc.新增边界;
+  if (addBounds !== undefined) {
+    const list = normalizeStringList(addBounds);
+    if (list.length) {
+      const e = ensureExpr();
+      e.boundaries = [...normalizeStringList(e.boundaries), ...list];
+    }
+  }
+  const addCanon = doc.add_canon_analysis ?? doc.canon_analysis_patch ?? doc.新增解析;
+  if (addCanon && typeof addCanon === 'object' && !Array.isArray(addCanon)) {
+    Object.assign(ensureCanon(), clone(addCanon));
+  } else if (typeof addCanon === 'string' && addCanon.trim()) {
+    ensureCanon().本局心理演进 = addCanon.trim();
+  }
   // Support sister handcrafted YAML cards (`character_info:` + `character_personality:`)
   if (!exprRaw && personalityRaw && typeof personalityRaw === 'object' && !Array.isArray(personalityRaw)) {
     const derivedExpr = {};
