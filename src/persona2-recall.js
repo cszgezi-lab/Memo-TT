@@ -28,12 +28,17 @@ export function buildPersonaInjection({
   aliases = '',
   sceneQuery = '',
   playerSpeaker = '',
+  identity: providedIdentity = null,
   replacedWorldbookIds = new Set(),
-  ejsProtectedOwners = new Set(),
+  // (profile) => true when the character's original card text is already in this prompt
+  canonPresent = () => false,
+  // (profile) => true for verbatim canon adoptions that were never evolved
+  isPristine = () => false,
   maxOnStage = 3,
 } = {}) {
   const activeProfiles = (profiles ?? []).filter(p => p && !p.deleted);
-  const identity = personaIdentity({ previous: activeProfiles, dictionary, aliases, source: sceneQuery });
+  // Identity is the same across turns until profiles/dictionary change; callers cache it.
+  const identity = providedIdentity ?? personaIdentity({ previous: activeProfiles, dictionary, aliases });
 
   // Build dictionary canonical resolver
   const resolveCanonical = raw => {
@@ -127,25 +132,38 @@ export function buildPersonaInjection({
   const supplementalGlobals = [];
   const nearEndTargetBlocks = [...directiveOnlyBlocks];
   let targetSlicesCount = 0;
+  let canonKeptCount = 0;
+  const placement = new Map();
 
   for (const p of onStageProfiles) {
     const pKey = foldName(p.name);
     const replacedInWb = replacedWorldbookIds.has(p.id);
-    const isEjsCompanion = ejsProtectedOwners.has(pKey);
 
-    // Cabin 1 (Global YAML): inject ONLY if NOT already substituted into the Prefix worldbook slot
+    // Cabin 1 (Global YAML). Decide from what is really inside this prompt:
+    //  - our cabin already sits in the worldbook slot   -> nothing more
+    //  - the original card text is present, untouched    -> nothing more (it IS the profile)
+    //  - original present but the profile has evolved    -> evolved expression/analysis only
+    //    (EJS-routed or user-unshielded entries cannot be replaced, so we override on top)
+    //  - neither present                                 -> full cabin
+    let mode = 'replaced';
     if (!replacedInWb) {
-      const globalYaml = p.yaml
-        ? renderPersonaGlobalYaml(p.yaml, {
-            includeCanonAnalysis: p.tier !== 'T3' || Boolean(p.yaml.canon_analysis),
-            // For EJS-protected cards, avoid duplicating basic bio; supply expression & analysis companion!
-            expressionOnly: isEjsCompanion && Boolean(p.yaml.expression_guide),
-          })
-        : String(p.text ?? '').trim();
-      if (globalYaml) {
-        supplementalGlobals.push(`### ${p.name}\n${globalYaml}`);
+      const originalIn = canonPresent(p);
+      mode = originalIn ? (isPristine(p) ? 'canon' : 'companion') : 'full';
+      if (mode === 'canon') canonKeptCount++;
+      else {
+        const globalYaml = p.yaml
+          ? renderPersonaGlobalYaml(p.yaml, {
+              includeCanonAnalysis: p.tier !== 'T3' || Boolean(p.yaml.canon_analysis),
+              expressionOnly: mode === 'companion' && Boolean(p.yaml.expression_guide),
+            })
+          : String(p.text ?? '').trim();
+        if (globalYaml) {
+          const note = mode === 'companion' ? '（本局演进后的表现；与原设定不一致处以此为准）' : '';
+          supplementalGlobals.push(`### ${p.name}${note}\n${globalYaml}`);
+        }
       }
     }
+    placement.set(p.id, mode);
 
     // Cabin 2 (Per-Target Attitude Slice): physically keep ONLY interlocutors present in onStageKeys
     const allTargets = Array.isArray(p.yaml?.target_attitudes) ? p.yaml.target_attitudes : [];
@@ -189,10 +207,12 @@ export function buildPersonaInjection({
       name: p.name,
       tier: p.tier ?? 'T2',
       replacedInWorldbook: replacedWorldbookIds.has(p.id),
+      placement: placement.get(p.id),
       through: p.through,
     })),
     replacedCount: onStageProfiles.filter(p => replacedWorldbookIds.has(p.id)).length,
     supplementalCount: supplementalGlobals.length,
+    canonKeptCount,
     targetSlicesCount,
   };
 }

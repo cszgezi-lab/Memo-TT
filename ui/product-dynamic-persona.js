@@ -1,7 +1,8 @@
 import { esc, field, setting } from '../src/product-settings-ui.js';
 import { DYNAMIC_PERSONA_PROMPT, currentPersonaProfiles } from '../src/dynamic-persona.js';
-import { PERSONA_SOURCE_LABELS, PERSONA_SOURCE_REASONS } from '../src/persona2-worldbook.js';
+import { PERSONA_SOURCE_LABELS, PERSONA_SOURCE_REASONS, isPristineCanonProfile } from '../src/persona2-worldbook.js';
 import { failureText } from '../src/product-feedback.js';
+import { readViewState } from '../src/product-view-scheduling.js';
 
 export function personaSourceDetails(p, guide, sources) {
   const bindings = [...new Map((p.bindings ?? []).map(b => [JSON.stringify([b.book, b.uid]), { book: b.book, title: b.title ?? b.originalName ?? b.name ?? '未命名条目' }])).values()];
@@ -12,7 +13,7 @@ export function personaSourceDetails(p, guide, sources) {
     ? `<p class="memo-help">工艺门禁：自动清理 ${gate.fixes?.length ?? 0} 处；单对象串戏剥离 ${gate.bleedLifted?.length ?? 0} 处。</p>`
     : '';
   const originLabel = p.adoptedFromCanon
-    ? '原书标准 YAML 零损耗直采（原卡文件零修改）'
+    ? (isPristineCanonProfile(p) ? '原书标准 YAML，尚未演进：原条目原样生效，不替换不重复注入' : '原书 YAML 已随剧情演进：纯静态原条目在内存中替换，含脚本的条目以补充覆盖')
     : p.manual
       ? '手动编写 / 编辑的 YAML 档案'
       : '1对1 剧情深雕演进 YAML 档案';
@@ -52,7 +53,7 @@ ${field('当前聊天自动起算楼层', '<input data-persona-start type="numbe
 </div>
 <div class="memo-card" data-persona-manual hidden>
 <h4>1对1 角色 YAML 手动深雕</h4><p class="memo-help">每次 API 调用严格只深雕 1 位角色，基于该角色出场楼层原文与打星高光构建/演进 YAML。未勾选角色时自动选取权重最高的常驻主配角。</p>
-<div class="memo-grid">${field('从哪一楼', '<input type="number" min="0" value="1" data-persona-manual-start>')}${field('到哪一楼', '<input type="number" min="0" data-persona-manual-end>')}${field('保留兼容参数', '<input type="number" min="1" max="200" value="40" data-persona-manual-size>')}</div>
+<div class="memo-grid">${field('从哪一楼', '<input type="number" min="0" value="1" data-persona-manual-start>')}${field('到哪一楼', '<input type="number" min="0" data-persona-manual-end>')}</div>
 <div class="memo-p2-char-picker" data-persona-manual-chars></div>
 <label><input type="checkbox" checked data-persona-manual-handoff> 完成后推进自动起算楼层</label>
 <div class="memo-actions"><button type="button" data-persona-manual-start-run>开始 1对1 深雕</button></div>
@@ -87,10 +88,13 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
   let manualStamp = '';
   let auditStamp = '';
   let charPickerStamp = '';
+  let profilesRef = null;
+  let renderedPage = -1;
+  const view = () => readViewState(app);
 
   if (!root) return { paint() {}, focus() {}, select() {}, tab() {}, dispose() {} };
 
-  $('[data-persona-source-audit]')?.addEventListener('toggle', () => paint(app.state));
+  $('[data-persona-source-audit]')?.addEventListener('toggle', () => { auditStamp = ''; paint(view()); });
   const bind = (s, fn) => $(s)?.addEventListener('click', e => run(fn, { name: 'dynamic-persona', button: e.currentTarget }));
 
   $('[data-persona-start]')?.addEventListener('input', () => { startDirty = true; });
@@ -157,12 +161,12 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
       await app.discardDynamicPersonaManual();
     }
   });
-  bind('[data-persona-manual-prev]', () => { manualPage = Math.max(0, manualPage - 1); manualStamp = ''; paint(app.state); });
-  bind('[data-persona-manual-next]', () => { manualPage++; manualStamp = ''; paint(app.state); });
-  bind('[data-persona-worldbook-adopt]', () => app.adoptCanonWorldbook());
+  bind('[data-persona-manual-prev]', () => { manualPage = Math.max(0, manualPage - 1); manualStamp = ''; paint(view()); });
+  bind('[data-persona-manual-next]', () => { manualPage++; manualStamp = ''; paint(view()); });
+  bind('[data-persona-worldbook-adopt]', async () => { const r = await app.adoptCanonWorldbook(); auditStamp = ''; return { message: r?.adoptedCount || r?.waitingCount ? `已接入 ${r.adoptedCount ?? 0} 份；${r.waitingCount ?? 0} 位尚未出场的角色沿用原条目，出场后自动接入` : '已完成原书安全扫描，无新增可接入角色', level: 'success' }; });
   bind('[data-persona-worldbook-sync]', () => app.syncDynamicPersonaWorldbook());
-  bind('[data-persona-profile-prev]', () => { profilePage = Math.max(0, profilePage - 1); stamp = ''; paint(app.state); });
-  bind('[data-persona-profile-next]', () => { profilePage++; stamp = ''; paint(app.state); });
+  bind('[data-persona-profile-prev]', () => { profilePage = Math.max(0, profilePage - 1); paint(view()); });
+  bind('[data-persona-profile-next]', () => { profilePage++; paint(view()); });
 
   // Event delegation for per-entry worldbook shield checkboxes
   $('[data-persona-source-audit-list]')?.addEventListener('change', event => {
@@ -185,6 +189,8 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
       }
     }
     for (const p of currentPersonaProfiles(d.profiles ?? [])) {
+      // Untouched canon adoptions are the whole card cast; only list characters this chat has shaped.
+      if (isPristineCanonProfile(p)) continue;
       const k = p.name.toLocaleLowerCase();
       if (!map.has(k)) map.set(k, { name: p.name, weight: p.tier === 'T1' ? 5 : p.tier === 'T2' ? 4 : 3 });
     }
@@ -197,13 +203,13 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     if (scope !== nextScope) {
       scope = nextScope;
       stamp = manualStamp = auditStamp = charPickerStamp = '';
+      profilesRef = null;
       startDirty = promptDirty = manualDirty = false;
       profilePage = manualPage = 0;
       drafts.clear();
       $('[data-persona-profiles]')?.replaceChildren();
       if ($('[data-persona-manual-start]')) $('[data-persona-manual-start]').value = 1;
       if ($('[data-persona-manual-end]')) $('[data-persona-manual-end]').value = '';
-      if ($('[data-persona-manual-size]')) $('[data-persona-manual-size]').value = 40;
       if ($('[data-persona-manual-handoff]')) $('[data-persona-manual-handoff]').checked = true;
     }
 
@@ -215,8 +221,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     if (!manualDirty && d.lastIndex !== null && d.lastIndex !== undefined && $('[data-persona-manual-end]')) {
       $('[data-persona-manual-end]').value = d.lastIndex;
     }
-    const shieldInput = $('[data-setting="dynamicPersonaShieldStatic"]');
-    if (shieldInput && !startDirty) shieldInput.checked = s.settings.dynamicPersonaShieldStatic !== false;
+    // The shield checkbox is a normal [data-setting] field: product-view fill() owns it with dirty tracking.
 
     // Render 1-on-1 character checkboxes
     const picker = $('[data-persona-manual-chars]');
@@ -235,9 +240,10 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     const items = manual?.items ?? [];
     const saved = items.filter(b => b.status === 'saved').length;
     const unfinished = ['paused', 'running', 'failed'].includes(manual?.status);
-    const statusMap = { paused: '已暂停', running: '正在 1对1 深雕', failed: '当前角色未完成，可继续', completed: '队列全部完成', discarded: '已清空' };
+    const statusMap = { paused: '已暂停', running: '正在 1对1 深雕', failed: '当前角色未完成，可继续', completed: '队列已完成', discarded: '已清空' };
+    const handled = items.filter(b => ['saved', 'skipped'].includes(b.status)).length;
     $('[data-persona-manual-status]').textContent = manual
-      ? `${manual.startIndex}–${manual.endIndex} 楼 · ${statusMap[manual.status] ?? manual.status} · ${saved}/${items.length} 位角色。${manual.message ?? ''}`
+      ? `${manual.startIndex}–${manual.endIndex} 楼 · ${statusMap[manual.status] ?? manual.status} · ${handled}/${items.length} 位角色。${manual.message ?? ''}`
       : '还没有 1对1 手动深雕队列。';
     $('[data-persona-manual-continue]').disabled = !unfinished || Boolean(d.busy) || (manual?.status === 'running' && !items.some(b => b.status === 'failed'));
     $('[data-persona-manual-pause]').disabled = manual?.status !== 'running';
@@ -253,7 +259,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     if (manualStamp !== nextManualStamp) {
       manualStamp = nextManualStamp;
       $('[data-persona-manual-items]').innerHTML = items.slice(manualPage * 10, manualPage * 10 + 10)
-        .map(b => `<p>${esc(b.name ?? '角色')}（${b.startIndex}–${b.endIndex} 楼）· ${b.status === 'saved' ? '已完成 YAML 更新' : b.status === 'failed' ? '未完成：' + esc(b.error ?? '可继续重试') : '等待深雕'}</p>`)
+        .map(b => `<p>${esc(b.name ?? '角色')}（${b.startIndex}–${b.endIndex} 楼）· ${b.status === 'saved' ? (b.unchanged ? '无实质变化' : '已更新 YAML') : b.status === 'skipped' ? '无新增出场，已跳过（未调用模型）' : b.status === 'failed' ? '未完成：' + esc(b.error ?? '可继续重试') : '等待深雕'}</p>`)
         .join('');
     }
 
@@ -265,7 +271,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
       : '点击「扫描并直采原书 YAML」以 0 API 消耗吸收原卡已有的标准角色 YAML 并完成 EJS 安全审计。';
 
     const unshielded = new Set(d.unshieldedAddrs ?? []);
-    const nextAudit = JSON.stringify([wb?.audit ?? [], d.unshieldedAddrs ?? []]);
+    const nextAudit = `${(d.unshieldedAddrs ?? []).join('|')}#${wb?.entries ?? 0}#${wb?.pureStaticCount ?? 0}`;
     if ($('[data-persona-source-audit]')?.open && nextAudit !== auditStamp) {
       auditStamp = nextAudit;
       $('[data-persona-source-audit-list]').innerHTML = (wb?.audit ?? []).map(e => {
@@ -284,7 +290,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
         : '可选功能：可将角色 YAML 导出为停用状态的镜像世界书便于浏览。';
 
     $('[data-persona-injected-info]').textContent = d.lastInjection
-      ? `原书静态位就地替换 ${d.lastInjection.replaced ?? 0} 份（KV-Cache 稳定）、补充注入 ${d.lastInjection.supplemental ?? 0} 份、在场对象态度切片 ${d.lastInjection.targetSlices ?? 0} 条。`
+      ? `原书位就地替换 ${d.lastInjection.replaced ?? 0} 份（不打断前缀缓存）、原样保留 ${d.lastInjection.canonKept ?? 0} 份、补充注入 ${d.lastInjection.supplemental ?? 0} 份、在场对象态度切片 ${d.lastInjection.targetSlices ?? 0} 条。`
       : '还没有本轮动态人设注入记录。';
     $('[data-persona-injected-text]').textContent = d.lastInjection?.text ?? '';
 
@@ -293,9 +299,11 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
     profilePage = Math.min(profilePage, pages - 1);
     $('[data-persona-profile-page]').textContent = `${profilePage + 1}/${pages} · ${visible.length} 份 YAML 档案`;
 
-    const nextStamp = JSON.stringify([d.profiles, d.batches, profilePage]);
-    if (stamp === nextStamp) return;
-    stamp = nextStamp;
+    // Reference check: profiles are re-published only when they really change
+    // (set profilesRef = null to force a redraw after a local action).
+    if (profilesRef === d.profiles && renderedPage === profilePage) return;
+    profilesRef = d.profiles;
+    renderedPage = profilePage;
 
     const list = $('[data-persona-profiles]');
     for (const e of list.querySelectorAll('[data-persona-id]')) {
@@ -325,9 +333,10 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
         : '';
 
       const targetCount = p.yaml?.target_attitudes?.length ?? 0;
+      const pristine = isPristineCanonProfile(p);
       const badges = [
         `<span class="memo-p2-badge">${esc(p.tier ?? 'T2')}</span>`,
-        `<span class="memo-p2-badge">${p.adoptedFromCanon ? '原书直采' : p.manual ? '手工编辑' : '剧情演进'}</span>`,
+        `<span class="memo-p2-badge">${pristine ? '原书原样' : p.adoptedFromCanon ? '原书·已演进' : p.manual ? '手工编辑' : '剧情演进'}</span>`,
         targetCount ? `<span class="memo-p2-badge">对象态度 ×${targetCount}</span>` : '',
         p.lockGlobal ? '<span class="memo-p2-badge is-locked">底色已锁</span>' : '',
         p.locked ? '<span class="memo-p2-badge is-locked">全档已锁</span>' : '',
@@ -345,7 +354,8 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
         });
         card.querySelector('[data-persona-editor]').open = false;
         stamp = '';
-        paint(app.state);
+        profilesRef = null;
+        paint(view());
       });
       action('[data-persona-sculpt-now]', () => app.sculptDynamicPersona(p.name, { force: true }));
       action('[data-persona-toggle-global-lock]', () => app.toggleDynamicPersonaGlobalLock(p.id, !p.lockGlobal));
@@ -358,8 +368,8 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
           if (!target) throw new Error('请选择合并目标');
           if (await host.confirm?.(`将“${p.name}”并入“${target.name}”？原档案会保留在可恢复快照中。`) !== true) return;
           await app.mergeDynamicPersona(p.id, targetId);
-          stamp = '';
-          paint(app.state);
+          profilesRef = null;
+          paint(view());
         });
       }
       cards.push(card);
@@ -370,12 +380,12 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
   return {
     paint,
     focus(idOrName) {
-      const s = app.state;
+      const s = view();
       const visible = currentPersonaProfiles((s.dynamicPersona?.profiles ?? []).filter(p => !p.deleted));
       const index = visible.findIndex(p => p.id === idOrName || p.name === idOrName);
       if (index < 0) return;
       profilePage = Math.floor(index / 6);
-      stamp = '';
+      profilesRef = null;
       paint(s);
       const card = [...panel.querySelectorAll('[data-persona-id]')].find(e => e.dataset.personaId === visible[index].id);
       card?.scrollIntoView?.({ block: 'start' });

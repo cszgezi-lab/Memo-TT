@@ -32,7 +32,7 @@ const application={previewSummary: appScope.previewSummary,runFocusSummary:(...a
     discardDynamicPersonaManual:options=>appScope.logged('persona',()=>appScope.dynamicPersona.discardManual(options)),
     inspectDynamicPersonaWorldbook:()=>appScope.logged('persona',()=>appScope.dynamicPersona.inspectWorldbook()),
     adoptCanonWorldbook:()=>appScope.logged('persona',()=>appScope.dynamicPersona.adoptCanonWorldbook()),
-    sculptDynamicPersona:(name,options)=>appScope.reservePersonaCommand(()=>appScope.logged('persona',async()=>{appScope.assertNoRetrospective();if(!appScope.enabled)throw new Error('插件已暂停，请先启用插件，再深雕角色');await appScope.dynamicPersona.load({savedOnly:true});return appScope.dynamicPersona.sculptCharacter(name,options);})),
+    sculptDynamicPersona:(name,options)=>appScope.reservePersonaCommand(()=>appScope.logged('persona',async()=>{appScope.assertNoRetrospective();if(!appScope.enabled)throw new Error('插件已暂停，请先启用插件，再深雕角色');await appScope.dynamicPersona.load({savedOnly:true});if(!appScope.core.settings.dynamicPersonaEnabled)await appScope.saveSettings({dynamicPersonaEnabled:true});return appScope.dynamicPersona.sculptCharacter(name,options);})),
     setDynamicPersonaEntryShield:(addr,shielded)=>appScope.dynamicPersona.setEntryShield(addr,shielded),
     toggleDynamicPersonaGlobalLock:(id,locked)=>appScope.dynamicPersona.toggleGlobalLock(id,locked),
     retryDynamicPersonaReview:()=>appScope.logged('persona',()=>appScope.dynamicPersona.retryReview()),

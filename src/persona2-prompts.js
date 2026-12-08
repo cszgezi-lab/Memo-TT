@@ -13,6 +13,12 @@ import { foldName } from './persona-identity.js';
 import { extractCleanNarrativeText } from './memo2-summary.js';
 import { tierExampleCap } from './persona2-yaml.js';
 
+// Cleaned narrative text per (message object, extraction config). One watermark
+// pass checks many characters against the same floors; cleaning each floor once
+// instead of once per character keeps background scans linear.
+const CLEAN_CACHE = new WeakMap();
+const PARALLEL_RE = /<parallel_line\b|【平行线[｜|]/u;
+
 export const DYNAMIC_PERSONA_PROMPT = `你是中文角色塑造与声口演绎分析师，每次只聚焦解构 1 位角色，输出标准中文 YAML。
 
 写作准绳（现代有温度白描）：
@@ -62,22 +68,41 @@ export function extractCharacterSceneClips(messages = [], {
       .replace(/(?:^|\n)\s*【平行线[｜|][\s\S]*$/u, m => keepIfTarget(m));
   };
 
+  const configKey = JSON.stringify([narrativeExtraction, autoStripRpgBlocks, excludedTags]);
+  const needleKey = foldedNeedles.join('|');
   const cleanOf = msg => {
-    const rawBody = stripUnrelatedParallel(msg?.text ?? msg?.mes ?? msg?.content ?? '');
-    return extractCleanNarrativeText({ ...msg, text: rawBody, mes: rawBody }, {
+    const rawBody = String(msg?.text ?? msg?.mes ?? msg?.content ?? '');
+    // Only floors carrying an off-site parallel line depend on the target character.
+    const key = PARALLEL_RE.test(rawBody) ? `${configKey}#${needleKey}` : configKey;
+    let perMsg = msg && typeof msg === 'object' ? CLEAN_CACHE.get(msg) : null;
+    if (perMsg?.has(key)) return perMsg.get(key);
+    const body = key === configKey ? rawBody : stripUnrelatedParallel(rawBody);
+    const cleaned = extractCleanNarrativeText({ ...msg, text: body, mes: body }, {
       narrativeExtraction,
       autoStripRpgBlocks,
       excludedTags,
     });
+    if (msg && typeof msg === 'object') {
+      if (!perMsg) { perMsg = new Map(); CLEAN_CACHE.set(msg, perMsg); }
+      perMsg.set(key, cleaned);
+    }
+    return cleaned;
   };
 
   const matched = [];
   for (const m of ordered) {
+    // Cleaning only removes text, so a floor whose raw body never names the
+    // character (and was not spoken by them) cannot match after cleaning.
+    const speakerFold = foldName(m.speaker ?? '');
+    const speakerHit = foldedNeedles.includes(speakerFold);
+    if (!speakerHit) {
+      const rawFold = foldName(String(m.text ?? m.mes ?? m.content ?? ''));
+      if (!foldedNeedles.some(n => rawFold.includes(n))) continue;
+    }
     const cleanText = cleanOf(m);
     if (!cleanText) continue;
     const foldedText = foldName(cleanText);
-    const speakerFold = foldName(m.speaker ?? '');
-    const hit = foldedNeedles.some(n => speakerFold === n || foldedText.includes(n));
+    const hit = speakerHit || foldedNeedles.some(n => foldedText.includes(n));
     if (!hit) continue;
     const hitCount = foldedNeedles.reduce((sum, n) => {
       let c = 0, pos = foldedText.indexOf(n);

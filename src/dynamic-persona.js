@@ -32,7 +32,7 @@ import {
   buildPersonaEvolutionRequest,
 } from './persona2-prompts.js';
 import { buildPersonaInjection } from './persona2-recall.js';
-import { PERSONA_SOURCE_REASONS } from './persona2-worldbook.js';
+import { PERSONA_SOURCE_REASONS, isPristineCanonProfile, textProbes, probesPresent } from './persona2-worldbook.js';
 
 export { DYNAMIC_PERSONA_PROMPT };
 
@@ -210,6 +210,11 @@ export function createDynamicPersona({
   let serial = Promise.resolve();
   let lastIndex = null;
   let view = { status: 'unbound', message: '动态人设尚未启用', worldbook: null, lastInjection: null };
+  // Hot-path caches (all keyed by object identity, so any save invalidates them)
+  let publishCache = null;
+  let identityCache = null;
+  let lastScanEnd = -1;
+  let followTimer = null;
 
   const check = (bound = currentWorkspace) => {
     if (disposed || bound !== currentWorkspace || !bound?.isCurrent()) throw canceled();
@@ -266,7 +271,47 @@ export function createDynamicPersona({
     profiles: data.profiles.map(p => applyPersonaCasting(withDirectives(p), data.castingOverrides)),
   });
 
-  const emit = () => notify({ ...clone(publicData()), ...view, busy: Boolean(job), lastIndex, plan: planSummary() });
+  // Profiles are by far the largest part of the published state. Clone them only
+  // when they (or casting/directives) actually changed, not on every turn.
+  function publishedProfiles() {
+    const key = [data.profiles, data.castingOverrides, data.directiveOverrides];
+    if (publishCache && key.every((v, i) => v === publishCache.key[i])) return publishCache.value;
+    const value = clone(data.profiles.map(p => applyPersonaCasting(withDirectives(p), data.castingOverrides)));
+    publishCache = { key, value };
+    return value;
+  }
+
+  function publishedState() {
+    const { profiles: _profiles, legacyV1Profiles, ...rest } = data;
+    return {
+      ...clone(rest),
+      legacyV1Count: Array.isArray(legacyV1Profiles) ? legacyV1Profiles.length : 0,
+      profiles: publishedProfiles(),
+      ...view,
+      busy: Boolean(job),
+      lastIndex,
+      plan: planSummary(),
+    };
+  }
+
+  const emit = () => notify(publishedState());
+
+  function recallIdentity(activeProfiles, dict, aliases) {
+    if (identityCache && identityCache.profiles === data.profiles && identityCache.dict === dict && identityCache.aliases === aliases) {
+      return identityCache.value;
+    }
+    const value = personaIdentity({ previous: activeProfiles, dictionary: dict, aliases });
+    identityCache = { profiles: data.profiles, dict, aliases, value };
+    return value;
+  }
+
+  // Snapshots hold only the profiles a change touched; the superseded snapshot
+  // is removed so storage stays bounded no matter how many evolutions happen.
+  async function dropSnapshot(bound, versionId) {
+    if (!versionId || typeof bound?.remove !== 'function') return;
+    if (data.profiles.some(p => p.versionId === versionId)) return;
+    try { await bound.remove(versionId); } catch { /* best effort cleanup */ }
+  }
 
   async function save(next, bound = currentWorkspace) {
     check(bound);
@@ -280,6 +325,8 @@ export function createDynamicPersona({
     paused = true;
     clearTimeout(timer);
     timer = null;
+    clearTimeout(followTimer);
+    followTimer = null;
     job?.abort();
     if (!preserveManual && data.manualPlan?.status === 'running') {
       data = { ...data, manualPlan: { ...data.manualPlan, status: 'paused' } };
@@ -321,68 +368,98 @@ export function createDynamicPersona({
     };
   }
 
-  async function adoptCanonFromWorld(wb, bound = currentWorkspace) {
-    const adoptable = worldbook.extractAdoptableCanonCards?.(wb) ?? [];
-    if (!adoptable.length) return 0;
-    let added = 0;
-    const nextProfiles = clone(data.profiles);
-    for (const item of adoptable) {
-      const existingIdx = nextProfiles.findIndex(p => !p.deleted && foldName(p.name) === item.ownerKey);
-      if (existingIdx >= 0) {
-        // Keep evolved bindings fresh without overwriting evolved YAML
-        nextProfiles[existingIdx] = { ...nextProfiles[existingIdx], bindings: item.bindings };
-        continue;
-      }
-      const { data: cleanedYaml } = auditAndCleanPersonaYaml(item.yaml, {
-        characterName: item.name,
-        preserveCanonVerbatim: true,
-      });
-      if (!cleanedYaml) continue;
-      const roleInfo = roleMapNow().get(item.ownerKey);
-      const tier = cleanedYaml.canon_analysis ? (roleInfo?.weight >= 5 ? 'T1' : 'T2') : roleTierForWeight(roleInfo?.weight ?? 3);
-      nextProfiles.push(applyPersonaCasting({
-        id: sha256(['persona2', item.ownerKey]).slice(0, 24),
-        name: item.name,
-        characterId: sha256(['persona-character', item.ownerKey]).slice(0, 24),
-        aliases: [],
-        tier,
-        yaml: cleanedYaml,
-        text: renderFullPersonaYaml(cleanedYaml),
-        bindings: item.bindings,
-        adoptedFromCanon: true,
-        lockBackground: true,
-        lockGlobal: false,
-        locked: false,
-        manual: false,
-        through: 0,
-        updatedAt: now(),
-      }, data.castingOverrides));
-      added++;
-    }
-    if (added > 0 || stableStringify(nextProfiles) !== stableStringify(data.profiles)) {
-      await save({ ...data, profiles: nextProfiles }, bound);
-    }
-    return added;
+  function buildCanonProfile(item, roleMap) {
+    const { data: cleanedYaml } = auditAndCleanPersonaYaml(item.yaml, {
+      characterName: item.name,
+      preserveCanonVerbatim: true,
+    });
+    if (!cleanedYaml) return null;
+    const roleInfo = roleMap.get(item.ownerKey);
+    const tier = cleanedYaml.canon_analysis ? (roleInfo?.weight >= 5 ? 'T1' : 'T2') : roleTierForWeight(roleInfo?.weight ?? 3);
+    return applyPersonaCasting({
+      id: sha256(['persona2', item.ownerKey]).slice(0, 24),
+      name: item.name,
+      characterId: sha256(['persona-character', item.ownerKey]).slice(0, 24),
+      aliases: [],
+      tier,
+      yaml: cleanedYaml,
+      text: renderFullPersonaYaml(cleanedYaml),
+      bindings: item.bindings,
+      adoptedFromCanon: true,
+      lockBackground: true,
+      lockGlobal: false,
+      locked: false,
+      manual: false,
+      through: 0,
+      updatedAt: now(),
+    }, data.castingOverrides);
   }
 
-  async function inspectWorldbook({ silent = false } = {}) {
+  // Characters this chat actually involves: present in memory, positioned by the
+  // user, or given emphasis. Canon cards for everyone else stay in the book; their
+  // original entries already carry the full persona and they are adopted the
+  // moment they show up (or when the user sculpts them).
+  function relevantOwnerKeys(roleMap) {
+    return new Set([
+      ...roleMap.keys(),
+      ...Object.keys(data.castingOverrides ?? {}),
+      ...Object.keys(data.autoCastings ?? {}),
+      ...Object.keys(data.directiveOverrides ?? {}),
+    ].map(k => foldName(k)).filter(Boolean));
+  }
+
+  async function adoptCanonFromWorld(wb, bound = currentWorkspace, { all = false } = {}) {
+    const adoptable = worldbook.extractAdoptableCanonCards?.(wb) ?? [];
+    if (!adoptable.length) return { added: 0, adoptable: 0, waiting: 0 };
+    const roleMap = roleMapNow();
+    const relevant = relevantOwnerKeys(roleMap);
+    let next = null;
+    let added = 0;
+    let known = 0;
+    for (const item of adoptable) {
+      // Any profile with this name, including a deleted one, means the user already decided.
+      const idx = data.profiles.findIndex(p => foldName(p.name) === item.ownerKey);
+      if (idx >= 0) {
+        known++;
+        const p = data.profiles[idx];
+        if (!p.deleted && stableStringify(p.bindings ?? []) !== stableStringify(item.bindings)) {
+          next ??= [...data.profiles];
+          next[idx] = { ...p, bindings: item.bindings };
+        }
+        continue;
+      }
+      if (!all && !relevant.has(item.ownerKey)) continue;
+      const profile = buildCanonProfile(item, roleMap);
+      if (!profile) continue;
+      next ??= [...data.profiles];
+      next.push(profile);
+      added++;
+    }
+    if (next) await save({ ...data, profiles: next }, bound);
+    return { added, adoptable: adoptable.length, waiting: Math.max(0, adoptable.length - known - added) };
+  }
+
+  async function inspectWorldbook({ silent = false, all = false } = {}) {
     const bound = currentWorkspace;
     if (silent && (!bound || !ready)) return null;
     check();
     const wb = await worldbook.read({ previous: data.profiles, dictionary: dictionary(), aliases: settings().aliases });
     check(bound);
-    let adoptedCount = 0;
+    let result = { added: 0, adoptable: 0, waiting: 0 };
     await transact(async () => {
       check(bound);
-      adoptedCount = await adoptCanonFromWorld(wb, bound);
+      result = await adoptCanonFromWorld(wb, bound, { all });
     });
+    const parts = [];
+    if (result.added > 0) parts.push(`已接入 ${result.added} 份原书标准 YAML 角色卡（0 API）`);
+    if (result.waiting > 0) parts.push(`另有 ${result.waiting} 位角色尚未在本聊天出场，原条目照常生效，出场后自动接入`);
     view = {
       ...view,
       worldbook: buildWorldbookViewMeta(wb),
-      ...(adoptedCount > 0 ? { message: `已零损耗直采 ${adoptedCount} 份原书标准 YAML 角色卡（0 API 消耗）` } : {}),
+      ...(parts.length && !silent ? { message: parts.join('；') } : {}),
     };
     emit();
-    return { ...clone(view.worldbook), adoptedCount };
+    return { ...clone(view.worldbook), adoptedCount: result.added, adoptableCount: result.adoptable, waitingCount: result.waiting };
   }
 
   async function load({ savedOnly = false, force = false } = {}) {
@@ -391,6 +468,13 @@ export function createDynamicPersona({
     if (bound === currentWorkspace && ready && !force) return;
     stop({ preserveManual: true });
     ready = false;
+    if (bound !== currentWorkspace) {
+      // New chat: never reuse the previous card's safe-entry map or caches.
+      worldbook?.reset?.();
+      publishCache = null;
+      identityCache = null;
+      lastScanEnd = -1;
+    }
     currentWorkspace = bound;
     const saved = await bound.read('dynamic-persona', null);
     check(bound);
@@ -507,13 +591,21 @@ export function createDynamicPersona({
         const canonKey = foldName(canonName);
         const aliases = [...new Set([...(resolved?.visibleAliases ?? []), ...(data.profiles.find(p => !p.deleted && foldName(p.name) === canonKey)?.aliases ?? [])])];
 
-        const roleInfo = roleMapNow().get(canonKey);
+        const roleMap = roleMapNow();
+        const roleInfo = roleMap.get(canonKey);
         const weight = roleInfo?.weight ?? 3;
         const tier = roleTierForWeight(weight);
 
+        const skip = message => {
+          view = { ...view, status: paused ? 'paused' : 'ready', message };
+          emit();
+          return { status: 'skipped', name: canonName, message };
+        };
+
         const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === canonKey) ?? null;
-        if (existing?.locked && !force) {
-          return { status: 'skipped', name: canonName, message: `${canonName} 档案已完全锁定，未覆盖` };
+        // A user lock means "AI keeps its hands off" for every trigger, manual ones included.
+        if (existing?.locked) {
+          return skip(`「${canonName}」档案已锁定，解锁后再深雕`);
         }
 
         const keepRecent = Math.max(0, Number(config.dynamicPersonaKeepRecent ?? 2) || 0);
@@ -524,7 +616,7 @@ export function createDynamicPersona({
           : Math.max(0, prevFloor >= 0 ? Math.max(data.startFloor, prevFloor + 1) : data.startFloor);
 
         if (maxEnd < minStart && !force) {
-          return { status: 'skipped', name: canonName, message: `${canonName} 暂无新增可读取楼层` };
+          return skip(`「${canonName}」暂无新增可读取楼层`);
         }
 
         view = { ...view, status: 'running', message: `正在 1对1 深雕「${canonName}」（${minStart}–${maxEnd} 楼）…`, failureDetails: null };
@@ -549,21 +641,30 @@ export function createDynamicPersona({
           .filter(e => e.shieldEligible)
           .map(e => ({ book: e.book, uid: e.uid, addr: e.addr, title: e.title, rawHash: e.rawHash }));
 
-        if (!clips.length && !rawCanonText) {
-          return { status: 'skipped', name: canonName, message: `在 ${minStart}–${maxEnd} 楼中未检索到「${canonName}」的出场互动` };
+        // Standard canon YAML not adopted yet: adopt it inline (0 API) and evolve it,
+        // instead of re-deriving a character the author already wrote.
+        let base = existing;
+        if (!base) {
+          const canonItem = (worldbook.extractAdoptableCanonCards?.(wb) ?? []).find(a => a.ownerKey === canonKey);
+          if (canonItem) base = buildCanonProfile(canonItem, roleMap);
+        }
+
+        if (!clips.length && (base?.yaml || !rawCanonText)) {
+          return skip(`在 ${minStart}–${maxEnd} 楼中未检索到「${canonName}」的新增出场，未调用模型`);
         }
 
         const memoryContext = buildMemoryContextHint(cards(), canonName, aliases);
         const maxTokens = Number(config.dynamicPersonaOutputTokens) || 0;
-        const payload = existing?.yaml
+        const canonLocked = profile => profile.lockBackground !== false && Boolean(profile.adoptedFromCanon || profile.bindings?.length);
+        const payload = base?.yaml
           ? buildPersonaEvolutionRequest({
               name: canonName,
               tier,
-              currentYamlText: renderFullPersonaYaml(existing.yaml),
+              currentYamlText: renderFullPersonaYaml(base.yaml),
               sceneClips: clips,
               memoryContext,
-              lockBackground: existing.lockBackground !== false && Boolean(existing.adoptedFromCanon || existing.bindings?.length),
-              lockGlobal: Boolean(existing.lockGlobal),
+              lockBackground: canonLocked(base),
+              lockGlobal: Boolean(base.lockGlobal),
               customPrompt: config.dynamicPersonaPrompt ?? '',
               model: config.dynamicPersonaModel ?? '',
               maxTokens,
@@ -587,11 +688,25 @@ export function createDynamicPersona({
         const parsed = parsePersona2Yaml(rawText);
         if (!parsed) throw personaValidationError('invalid_yaml', { character: canonName });
 
-        const finalThrough = Math.max(existing?.through ?? 0, maxEnd, ...(matchedFloors.length ? matchedFloors : [0]));
+        const finalThrough = Math.max(base?.through ?? 0, maxEnd, ...(matchedFloors.length ? matchedFloors : [0]));
+        const id = base?.id ?? sha256(['persona2', canonKey]).slice(0, 24);
+        // Replace a same-id row (including a deleted one) instead of appending a duplicate id.
+        const upsert = (rows, row) => {
+          const idx = rows.findIndex(p => p.id === row.id);
+          return idx >= 0 ? rows.map((p, i) => (i === idx ? row : p)) : [...rows, row];
+        };
+        // The model call can take a minute; never overwrite a hand edit made meanwhile.
+        const assertUnchangedSinceStart = () => {
+          const current = data.profiles.find(p => p.id === id && !p.deleted);
+          if (existing && current && current.updatedAt !== existing.updatedAt) {
+            throw Object.assign(new Error(`「${canonName}」档案在生成期间被修改，已保留你的修改，本次结果未写入`), { code: 'OPERATION_FAILED', details: { reason: 'persona_edit_conflict', modelRequested: true } });
+          }
+        };
 
-        if (parsed.status === 'unchanged' && existing) {
+        if (parsed.status === 'unchanged' && base) {
           await transact(async () => {
             check(bound);
+            assertUnchangedSinceStart();
             const nextProgress = {
               ...(data.characterProgress ?? {}),
               [canonKey]: { lastProcessedFloor: finalThrough, dirtyFloors: [], updatedAt: now(), status: 'unchanged' },
@@ -606,7 +721,9 @@ export function createDynamicPersona({
               tier,
               updatedAt: now(),
             };
-            await save({ ...data, characterProgress: nextProgress, batches: [...data.batches.slice(-49), batchRow] }, bound);
+            // An inline canon adoption is still recorded even when nothing evolved.
+            const profiles = existing ? data.profiles : upsert(data.profiles, base);
+            await save({ ...data, profiles, characterProgress: nextProgress, batches: [...data.batches.slice(-49), batchRow] }, bound);
           });
           view = { ...view, status: 'saved', message: `「${canonName}」在 ${minStart}–${maxEnd} 楼无实质性格或态度转变，原 YAML 档案保持不动` };
           emit();
@@ -621,12 +738,12 @@ export function createDynamicPersona({
         const { data: gatedYaml, report } = auditAndCleanPersonaYaml(parsed, { characterName: canonName, knownNames });
         if (!gatedYaml) throw personaValidationError('gate_rejected', { character: canonName });
 
-        const mergedYaml = existing?.yaml
-          ? mergePersonaYamlPatch(existing.yaml, gatedYaml, {
+        const mergedYaml = base?.yaml
+          ? mergePersonaYamlPatch(base.yaml, gatedYaml, {
               dictionary: dictionary(),
               tier,
-              lockBackground: existing.lockBackground !== false && Boolean(existing.adoptedFromCanon || existing.bindings?.length),
-              lockGlobal: Boolean(existing.lockGlobal),
+              lockBackground: canonLocked(base),
+              lockGlobal: Boolean(base.lockGlobal),
             })
           : mergePersonaYamlPatch(null, gatedYaml, { dictionary: dictionary(), tier });
 
@@ -634,35 +751,37 @@ export function createDynamicPersona({
         if (!renderedText.trim()) throw personaValidationError('empty_yaml', { character: canonName });
 
         const versionId = makeId('persona-v2-snap');
+        const previousVersionId = existing?.versionId ?? null;
         await transact(async () => {
           check(bound);
-          await bound.write(versionId, { kind: 'persona2-snapshot', profiles: clone(data.profiles), character: canonName, at: now() });
+          assertUnchangedSinceStart();
+          // Snapshot only this character's previous version (empty = undo removes a new profile).
+          await bound.write(versionId, { kind: 'persona2-snapshot', profiles: existing ? [clone(existing)] : [], character: canonName, at: now() });
           check(bound);
-          const id = existing?.id ?? sha256(['persona2', canonKey]).slice(0, 24);
           const nextProfile = applyPersonaCasting({
-            ...(existing ?? {}),
+            ...(base ?? {}),
             id,
             name: canonName,
-            characterId: existing?.characterId ?? sha256(['persona-character', canonKey]).slice(0, 24),
-            aliases: [...new Set([...(existing?.aliases ?? []), ...aliases])].filter(a => foldName(a) !== canonKey),
+            characterId: base?.characterId ?? sha256(['persona-character', canonKey]).slice(0, 24),
+            aliases: [...new Set([...(base?.aliases ?? []), ...aliases])].filter(a => foldName(a) !== canonKey),
             tier,
             yaml: mergedYaml,
             text: renderedText,
-            bindings: bindings.length ? bindings : (existing?.bindings ?? []),
-            adoptedFromCanon: existing?.adoptedFromCanon ?? false,
-            lockBackground: existing?.lockBackground ?? Boolean(bindings.length),
-            lockGlobal: existing?.lockGlobal ?? false,
+            bindings: bindings.length ? bindings : (base?.bindings ?? []),
+            adoptedFromCanon: base?.adoptedFromCanon ?? false,
+            lockBackground: base?.lockBackground ?? Boolean(bindings.length),
+            lockGlobal: base?.lockGlobal ?? false,
             locked: false,
             manual: false,
+            deleted: false,
             through: finalThrough,
             versionId,
+            evolvedAt: now(),
             gateReport: report,
             updatedAt: now(),
           }, data.castingOverrides);
 
-          const profiles = existing
-            ? data.profiles.map(p => (p.id === id ? nextProfile : p))
-            : [...data.profiles, nextProfile];
+          const profiles = upsert(data.profiles, nextProfile);
           const nextProgress = {
             ...(data.characterProgress ?? {}),
             [canonKey]: { lastProcessedFloor: finalThrough, dirtyFloors: [], updatedAt: now(), status: 'updated' },
@@ -685,6 +804,7 @@ export function createDynamicPersona({
             characterProgress: nextProgress,
             batches: [...data.batches.slice(-49), batchRow],
           }, bound);
+          await dropSnapshot(bound, previousVersionId);
         });
 
         diagnostic({
@@ -718,48 +838,55 @@ export function createDynamicPersona({
   /**
    * Background per-character watermark runner:
    * Scans eligible `weight >= 3` characters and runs 1 mature character per tick (`1 Call = 1 Character`).
+   * `manual: true` (explicit user command) bypasses the scheduling gates but keeps the
+   * per-character watermark, so a click never pays for a character with no new scenes.
    */
-  async function process({ force = false } = {}) {
+  async function process({ force = false, manual = false } = {}) {
     await ensureSources();
     if (job) return { message: '动态人设任务正在运行', level: 'info' };
-    if (!force && (paused || !settings().dynamicPersonaEnabled || !canRun())) return;
+    const gated = !force && !manual;
+    if (gated && (paused || !settings().dynamicPersonaEnabled || !canRun())) return;
     check();
     const bound = currentWorkspace;
     lastIndex = await historyTail();
     check(bound);
 
     const plan = planSummary();
-    if (!force && !plan.ready) {
+    if (gated && !plan.ready) {
       view = { ...view, status: 'waiting', message: `等待累计新剧情（当前至 #${lastIndex} 楼）` };
       emit();
       return { status: 'waiting', message: view.message };
     }
 
     const roles = roleMapNow();
-    const eligibleChars = [...roles.values()]
-      .filter(r => r.weight >= 3)
-      .sort((a, b) => b.weight - a.weight || b.latestFloor - a.latestFloor);
-    if (!eligibleChars.length) {
-      return { status: 'idle', message: '当前尚无权重 ≥ 3 的常驻主配角' };
+    const scanEnd = plan.eligibleEnd;
+    const candidates = [];
+    for (const r of [...roles.values()].filter(r => r.weight >= 3).sort((a, b) => b.weight - a.weight || b.latestFloor - a.latestFloor)) {
+      const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === r.key);
+      if (existing?.locked) continue;
+      const lastDone = data.characterProgress?.[r.key]?.lastProcessedFloor ?? existing?.through ?? (data.startFloor - 1);
+      const floorFrom = Math.max(data.startFloor, lastDone + 1);
+      if (floorFrom <= scanEnd) candidates.push({ r, existing, floorFrom });
+    }
+    if (!candidates.length) {
+      return { status: 'idle', message: '当前没有待演进的常驻主配角（权重 ≥ 3）' };
+    }
+    // Nothing new since the last unsuccessful scan: do not re-read the history on every reply.
+    if (gated && lastScanEnd >= 0 && scanEnd < lastScanEnd + 4) {
+      return { status: 'waiting', message: view.message };
     }
 
-    const scanStart = Math.max(data.startFloor, plan.coveredThrough >= 0 ? Math.min(plan.nextStart, data.startFloor) : data.startFloor);
-    const scanEnd = plan.eligibleEnd;
-    if (scanEnd < scanStart) return { status: 'waiting', message: '无新增可分析楼层' };
-
+    // Read once from the earliest pending watermark (bounded), not from the chat start.
+    const scanStart = Math.max(Math.min(...candidates.map(c => c.floorFrom)), scanEnd - 400);
     const rawMessages = await readFloorsMerged(scanStart, scanEnd, () => check(bound));
+    lastScanEnd = scanEnd;
     const starSet = new Set((starredFloors() ?? []).map(s => (typeof s === 'number' ? s : s?.floorIndex)).filter(Number.isInteger));
     const cfg = settings();
     const excludedTags = String(cfg.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
 
     // Find the highest-priority character whose interaction watermark is mature
     let chosen = null;
-    for (const r of eligibleChars) {
-      const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === r.key);
-      if (existing?.locked) continue;
-      const lastDone = data.characterProgress?.[r.key]?.lastProcessedFloor ?? existing?.through ?? (data.startFloor - 1);
-      const floorFrom = Math.max(data.startFloor, lastDone + 1);
-      if (floorFrom > scanEnd) continue;
+    for (const { r, existing, floorFrom } of candidates) {
       const subMsgs = rawMessages.filter(m => m.index >= floorFrom && m.index <= scanEnd);
       const { matchedFloors } = extractCharacterSceneClips(subMsgs, {
         characterName: r.name,
@@ -784,7 +911,30 @@ export function createDynamicPersona({
       return { status: 'waiting', message: view.message };
     }
 
-    return sculptCharacter(chosen.name, { startIndex: chosen.startIndex, endIndex: chosen.endIndex, force });
+    const result = await sculptCharacter(chosen.name, { startIndex: chosen.startIndex, endIndex: chosen.endIndex, force });
+    if (gated && ['saved', 'unchanged'].includes(result?.status)) {
+      // Another character may be mature in the same window: re-check shortly, one call at a time.
+      lastScanEnd = -1;
+      clearTimeout(followTimer);
+      followTimer = setTimeout(() => { followTimer = null; wake(); }, 2500);
+      followTimer.unref?.();
+    }
+    return result;
+  }
+
+  /** User "sync": process every character that has reached its watermark (no forced calls). */
+  async function drain({ maxCharacters = 8 } = {}) {
+    let done = 0;
+    let last = null;
+    for (let i = 0; i < maxCharacters; i++) {
+      lastScanEnd = -1;
+      last = await process({ manual: true });
+      if (!['saved', 'unchanged'].includes(last?.status)) break;
+      done++;
+    }
+    return done
+      ? { status: 'saved', count: done, message: `已按戏份水位线完成 ${done} 位角色的 1对1 深雕`, level: 'success' }
+      : { status: last?.status ?? 'idle', count: 0, message: last?.message ?? '本阶段暂无达到深雕水位线的角色，未调用模型', level: 'info' };
   }
 
   function wake({ resume = false } = {}) {
@@ -806,8 +956,9 @@ export function createDynamicPersona({
     const startIndex = Math.max(0, Number.isInteger(options.startIndex) ? options.startIndex : data.startFloor);
     const endIndex = Math.min(lastIndex, Number.isInteger(options.endIndex) ? options.endIndex : lastIndex);
     const roles = roleMapNow();
+    // Keep explicit picks; without picks take the top resident characters (absent ones are skipped at 0 API).
     const requestedChars = Array.isArray(options.characters) && options.characters.length
-      ? options.characters.map(s => String(s).trim()).filter(Boolean)
+      ? [...new Set(options.characters.map(s => String(s).trim()).filter(Boolean))]
       : [...roles.values()].filter(r => r.weight >= 3).sort((a, b) => b.weight - a.weight).slice(0, 8).map(r => r.name);
     const items = requestedChars.map(name => ({ name, startIndex, endIndex, status: 'pending' }));
     return {
@@ -842,21 +993,26 @@ export function createDynamicPersona({
     check();
     const bound = currentWorkspace;
     if (!data.manualPlan || !['paused', 'failed', 'running'].includes(data.manualPlan.status)) {
-      return process({ force: true });
+      return drain();
     }
     await transact(() => save({ ...data, manualPlan: { ...data.manualPlan, status: 'running' } }, bound));
     let completedCount = 0;
+    let skippedCount = 0;
     while (data.manualPlan?.status === 'running') {
       const nextItem = data.manualPlan.items.find(it => it.status === 'pending' || it.status === 'failed');
       if (!nextItem) break;
       try {
-        await sculptCharacter(nextItem.name, { startIndex: nextItem.startIndex, endIndex: nextItem.endIndex, force: true });
-        completedCount++;
+        const result = await sculptCharacter(nextItem.name, { startIndex: nextItem.startIndex, endIndex: nextItem.endIndex, force: true });
+        const skipped = result?.status === 'skipped';
+        if (skipped) skippedCount++;
+        else completedCount++;
         await transact(() => save({
           ...data,
           manualPlan: {
             ...data.manualPlan,
-            items: data.manualPlan.items.map(it => (it.name === nextItem.name ? { ...it, status: 'saved', error: null } : it)),
+            items: data.manualPlan.items.map(it => (it.name === nextItem.name
+              ? { ...it, status: skipped ? 'skipped' : 'saved', unchanged: result?.status === 'unchanged', error: skipped ? (result.message ?? null) : null }
+              : it)),
           },
         }, bound));
       } catch (error) {
@@ -875,15 +1031,15 @@ export function createDynamicPersona({
         throw error;
       }
     }
-    const allDone = data.manualPlan?.items?.every(it => it.status === 'saved');
+    const allDone = data.manualPlan?.items?.every(it => ['saved', 'skipped'].includes(it.status));
     if (allDone) {
       await transact(() => save({
         ...data,
         ...(data.manualPlan.handoff ? { startFloor: data.manualPlan.endIndex + 1, startFloorInitialized: true } : {}),
-        manualPlan: { ...data.manualPlan, status: 'completed', message: `已完成全部 ${data.manualPlan.items.length} 位角色 1对1 深雕` },
+        manualPlan: { ...data.manualPlan, status: 'completed', message: `已完成 ${completedCount} 位角色深雕${skippedCount ? `，${skippedCount} 位无新增出场已跳过（未调用模型）` : ''}` },
       }, bound));
     }
-    return { status: 'completed', count: completedCount, message: `已完成 ${completedCount} 位角色 YAML 深雕` };
+    return { status: 'completed', count: completedCount, skipped: skippedCount, message: `已完成 ${completedCount} 位角色 YAML 深雕${skippedCount ? `，跳过 ${skippedCount} 位无新增出场的角色` : ''}` };
   }
 
   async function pauseManual() {
@@ -1006,6 +1162,9 @@ export function createDynamicPersona({
     await transact(async () => {
       if (disposed || bound !== currentWorkspace || !bound?.isCurrent()) return;
       await save({ ...data, autoCastings: nextAuto }, bound);
+      // Newly positioned resident characters pick up their canon YAML (0 API).
+      const wb = worldbook.getClassification?.();
+      if (wb && settings().dynamicPersonaEnabled) await adoptCanonFromWorld(wb, bound);
     });
   }
 
@@ -1041,7 +1200,7 @@ export function createDynamicPersona({
       if (!nextName || UNSAFE_RE.test(nextName)) throw new Error('请填写实际人物姓名');
       const nextKey = foldName(nextName);
       const versionId = makeId('persona-v2-edit');
-      await bound.write(versionId, { kind: 'persona2-edit', profiles: clone(data.profiles) });
+      await bound.write(versionId, { kind: 'persona2-edit', profiles: [clone(old)] });
       check(bound);
 
       let nextYaml = old.yaml;
@@ -1091,6 +1250,7 @@ export function createDynamicPersona({
         castingOverrides,
         profiles: data.profiles.map(p => (p.id === id ? updated : p)),
       }, bound);
+      await dropSnapshot(bound, old.versionId);
     });
   }
 
@@ -1151,7 +1311,7 @@ export function createDynamicPersona({
     const versionId = makeId('persona-v2-merge');
     await transact(async () => {
       check(bound);
-      await bound.write(versionId, { kind: 'persona2-merge', profiles: clone(data.profiles) });
+      await bound.write(versionId, { kind: 'persona2-merge', profiles: [clone(target), clone(source)] });
       check(bound);
       const mergedYaml = mergePersonaYamlPatch(target.yaml, source.yaml, { dictionary: dictionary(), tier: target.tier ?? 'T2' });
       const aliases = [...new Set([...(target.aliases ?? []), source.name, ...(source.aliases ?? [])])].filter(a => foldName(a) !== foldName(target.name));
@@ -1163,12 +1323,15 @@ export function createDynamicPersona({
         bindings: [...(target.bindings ?? []), ...(source.bindings ?? [])],
         through: Math.max(target.through ?? 0, source.through ?? 0),
         versionId,
+        evolvedAt: now(),
         updatedAt: now(),
       };
       await save({
         ...data,
         profiles: data.profiles.map(p => (p.id === targetId ? merged : p.id === sourceId ? { ...p, deleted: true, versionId } : p)),
       }, bound);
+      await dropSnapshot(bound, target.versionId);
+      await dropSnapshot(bound, source.versionId);
     });
     return { status: 'merged', sourceId, targetId };
   }
@@ -1193,11 +1356,16 @@ export function createDynamicPersona({
       if (!p?.versionId) throw new Error('没有可恢复的上一版本快照');
       const snap = await bound.read(p.versionId, null);
       check(bound);
-      const old = snap?.profiles?.find(row => row.id === id);
+      // A missing snapshot must never be read as "profile did not exist" (that would delete it).
+      if (!snap || !Array.isArray(snap.profiles)) throw new Error('上一版本快照已不可用，当前档案保持不变');
+      const old = snap.profiles.find(row => row.id === id);
+      const usedVersionId = p.versionId;
       await save({
         ...data,
-        profiles: old ? data.profiles.map(row => (row.id === id ? old : row)) : data.profiles.filter(row => row.id !== id),
+        // Older snapshots are not kept, so the restored row has no further undo step.
+        profiles: old ? data.profiles.map(row => (row.id === id ? { ...old, versionId: null } : row)) : data.profiles.filter(row => row.id !== id),
       }, bound);
+      await dropSnapshot(bound, usedVersionId);
     });
   }
 
@@ -1220,7 +1388,8 @@ export function createDynamicPersona({
       validate();
       const ids = new Set(requests.map(r => r.id));
       const versionId = makeId('persona-v2-delete');
-      await bound.write(versionId, { kind: 'persona2-delete', profiles: clone(data.profiles) });
+      const previous = data.profiles.filter(p => ids.has(p.id));
+      await bound.write(versionId, { kind: 'persona2-delete', profiles: clone(previous) });
       validate();
       await commitRelated();
       check(bound);
@@ -1228,6 +1397,7 @@ export function createDynamicPersona({
         ...data,
         profiles: data.profiles.map(p => (ids.has(p.id) ? { ...p, deleted: true, locked: true, versionId } : p)),
       }, bound);
+      for (const p of previous) await dropSnapshot(bound, p.versionId);
     });
   }
 
@@ -1266,41 +1436,48 @@ export function createDynamicPersona({
       ? sceneQuery
       : payload.messages.filter(m => m.role !== 'system').slice(-4).map(m => String(m.content ?? '')).join('\n');
 
-    const { ids: replacedWorldbookIds } = worldbook.getLastReplaced?.() ?? { ids: new Set() };
-    // Consume turn-scoped replacement flags immediately so a subsequent turn without
-    // WORLDINFO_ENTRIES_LOADED never falsely skips globalCabin injection.
+    // Replacement flags are turn-scoped: consume them now so a later turn without
+    // WORLDINFO_ENTRIES_LOADED can never inherit them.
+    const replaced = worldbook.getLastReplaced?.() ?? { ids: new Set(), texts: new Map() };
     worldbook.resetTurnState?.();
-    const wbAudit = worldbook.getClassification?.()?.audit ?? [];
-    const ejsProtectedOwners = new Set(
-      wbAudit.filter(a => a.status === 'ejs_or_stage' && a.owner).map(a => foldName(a.owner))
-    );
+
+    // Decide from the assembled prompt itself. A replaced entry only counts if its
+    // keyword actually fired; an EJS-routed or unshielded original counts wherever
+    // it landed. This prevents both "nothing injected" and "same persona twice".
+    const contentText = m => (typeof m?.content === 'string'
+      ? m.content
+      : Array.isArray(m?.content) ? m.content.map(part => part?.text ?? '').join('\n') : '');
+    const promptText = payload.messages.map(contentText).join('\n').replace(/\r\n?/g, '\n');
+    const replacedWorldbookIds = new Set([...replaced.ids].filter(id => probesPresent(promptText, textProbes(replaced.texts?.get(id) ?? ''))));
+    const canonPresent = p => probesPresent(promptText, worldbook.canonProbes?.(foldName(p.name)) ?? []);
+    const dict = dictionary();
+    const aliasText = settings().aliases ?? '';
 
     const packed = buildPersonaInjection({
       profiles: available,
       directiveOverrides: data.directiveOverrides,
       castingOverrides: data.castingOverrides,
       autoRoles: roleMapNow(),
-      dictionary: dictionary(),
-      aliases: settings().aliases ?? '',
+      dictionary: dict,
+      aliases: aliasText,
+      identity: recallIdentity(available, dict, aliasText),
       sceneQuery: query,
       playerSpeaker: playerSpeaker || playerName(),
       replacedWorldbookIds,
-      ejsProtectedOwners,
+      canonPresent,
+      isPristine: isPristineCanonProfile,
       maxOnStage: 3,
     });
 
     const insertedTexts = [];
-    if (packed.globalBlockText) {
-      const content = worldbook.renderText ? worldbook.renderText(packed.globalBlockText) : packed.globalBlockText;
-      // Place unshielded / chat-original Global Cabin YAML right after initial system messages (away from tail churn)
-      const firstNonSystem = payload.messages.findIndex(m => m.role !== 'system');
-      const insertAt = firstNonSystem >= 0 ? firstNonSystem : Math.max(0, payload.messages.length - 1);
-      payload.messages.splice(insertAt, 0, { role: 'system', content });
-      insertedTexts.push(content);
-    }
-
-    if (packed.nearEndText) {
-      const content = worldbook.renderText ? worldbook.renderText(packed.nearEndText) : packed.nearEndText;
+    // Everything here depends on who is on stage this turn, so it goes to the
+    // near-end slot: a varying block placed before the chat history would
+    // invalidate the provider's prefix cache for the whole history every time
+    // the cast changes. Stable per-character text lives in the worldbook slot.
+    const turnBlocks = [packed.globalBlockText, packed.nearEndText].filter(Boolean);
+    if (turnBlocks.length) {
+      const joined = turnBlocks.join('\n\n');
+      const content = worldbook.renderText ? worldbook.renderText(joined) : joined;
       payload.messages.splice(Math.max(0, payload.messages.length - 1), 0, { role: 'system', content });
       insertedTexts.push(content);
     }
@@ -1310,6 +1487,7 @@ export function createDynamicPersona({
       lastInjection: {
         replaced: packed.replacedCount,
         supplemental: packed.supplementalCount,
+        canonKept: packed.canonKeptCount,
         targetSlices: packed.targetSlicesCount,
         people: packed.people,
         profiles: packed.profiles,
@@ -1322,6 +1500,7 @@ export function createDynamicPersona({
     return {
       replaced: packed.replacedCount,
       supplemental: packed.supplementalCount,
+      canonKept: packed.canonKeptCount,
       targetSlices: packed.targetSlicesCount,
       people: packed.people,
       profiles: packed.profiles,
@@ -1348,7 +1527,7 @@ export function createDynamicPersona({
   const noop = () => {};
 
   return {
-    get state() { return { ...clone(publicData()), ...view, busy: Boolean(job), lastIndex, plan: planSummary() }; },
+    get state() { return publishedState(); },
     load,
     ensureSources,
     reconcileSaved,
@@ -1356,6 +1535,7 @@ export function createDynamicPersona({
     inspect,
     inspectWorldbook,
     adoptCanonWorldbook: () => inspectWorldbook({ silent: false }),
+    drain,
     setEntryShield,
     toggleGlobalLock,
     sculptCharacter,

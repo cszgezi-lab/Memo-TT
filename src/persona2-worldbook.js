@@ -47,6 +47,39 @@ export function entryAddrKey(book, uid) {
 }
 
 /**
+ * A profile adopted verbatim from the card and never evolved/edited since.
+ * Its original worldbook text is already the best version of it, so it is
+ * never replaced (author formatting and comments stay byte-identical).
+ */
+export function isPristineCanonProfile(p) {
+  if (!p?.adoptedFromCanon || p.manual || p.evolvedAt) return false;
+  // Profiles evolved before `evolvedAt` existed still carry their sculpt snapshot id.
+  return !String(p.versionId ?? '').includes('persona-v2-snap');
+}
+
+/**
+ * Pick a few distinctive lines from a text block. If any of them appears in the
+ * assembled prompt, that block (original entry or our replacement) really made
+ * it into this request, whether via keyword activation or an EJS include.
+ */
+export function textProbes(text, limit = 3) {
+  const lines = String(text ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map(line => line.trim().replace(/^-\s+/, ''))
+    .filter(line => line.length >= 14 && line.length <= 160 && /[\u4e00-\u9fff]{6}/u.test(line) && !/\{\{|<%|<!--/u.test(line));
+  if (lines.length <= limit) return lines;
+  const picks = [];
+  for (let i = 0; i < limit; i++) picks.push(lines[Math.floor(((i + 0.5) * lines.length) / limit)]);
+  return [...new Set(picks)];
+}
+
+export function probesPresent(promptText, probes = []) {
+  if (!probes.length || !promptText) return false;
+  return probes.some(p => promptText.includes(p));
+}
+
+/**
  * Inspect RAW UNRENDERED entry text & title for EJS/MVU scripts or stage/system locks.
  */
 export function isRawEjsOrStageEntry(entry) {
@@ -213,7 +246,19 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
   let lastClassification = null;
   let lastWorldMeta = null;
   let lastReplacedIds = new Set();
+  let lastReplacedTexts = new Map();
   let lastReplacedCount = 0;
+  const probeCache = new Map();
+
+  function canonProbes(ownerKey) {
+    const group = lastClassification?.byOwner?.get(ownerKey);
+    if (!group) return [];
+    const cacheKey = group.entries.map(e => e.rawHash).join('|');
+    if (probeCache.has(cacheKey)) return probeCache.get(cacheKey);
+    const probes = group.entries.flatMap(e => textProbes(e.content, 2));
+    probeCache.set(cacheKey, probes);
+    return probes;
+  }
 
   const renderText = text => {
     const c = mvuContext(host) ?? {};
@@ -343,6 +388,7 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
    */
   async function applyLoaded(payload, profiles = [], { shieldEnabled = true, unshieldedAddrs = new Set() } = {}) {
     lastReplacedIds = new Set();
+    lastReplacedTexts = new Map();
     lastReplacedCount = 0;
     if (!payload || typeof payload !== 'object' || !shieldEnabled || !profiles.length || !lastClassification) return;
 
@@ -351,7 +397,8 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
 
     const profileByOwner = new Map();
     for (const p of profiles) {
-      if (!p || p.deleted || !p.yaml) continue;
+      // Untouched canon adoptions keep the original entry byte-for-byte.
+      if (!p || p.deleted || !p.yaml || isPristineCanonProfile(p)) continue;
       const key = foldName(p.name);
       profileByOwner.set(key, p);
       for (const alias of p.aliases ?? []) {
@@ -359,8 +406,10 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
         if (ak && !profileByOwner.has(ak)) profileByOwner.set(ak, p);
       }
     }
+    if (!profileByOwner.size) return;
 
     const injectedOwners = new Set();
+    const renderedByProfile = new Map();
 
     for (const listKey of ['globalLore', 'characterLore', 'chatLore', 'personaLore']) {
       if (!Array.isArray(payload[listKey])) continue;
@@ -372,7 +421,7 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
         const uid = entry.uid;
         const addr = entryAddrKey(book, uid);
 
-        // Hard Gate: ONLY raw-verified pure-static entries may be shielded
+        // Hard Gate 1: ONLY raw-verified pure-static entries may be shielded
         const safeMeta = safeMap.get(addr);
         if (!safeMeta || !safeMeta.shieldEligible) continue;
         if (unshieldedAddrs.has(addr)) continue;
@@ -380,16 +429,25 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
         const profile = profileByOwner.get(safeMeta.ownerKey);
         if (!profile) continue;
 
-        const globalText = renderPersonaGlobalYaml(profile.yaml, {
-          includeCanonAnalysis: profile.tier !== 'T3' || Boolean(profile.yaml?.canon_analysis),
-        });
-        if (!globalText) continue;
+        // Hard Gate 2: the in-flight text must still equal the scanned raw source.
+        // A pre-rendered EJS body or an entry edited after the scan never matches.
+        if (sha256(String(entry.content ?? '')) !== safeMeta.rawHash) continue;
+
+        if (!renderedByProfile.has(profile.id)) {
+          const globalText = renderPersonaGlobalYaml(profile.yaml, {
+            includeCanonAnalysis: profile.tier !== 'T3' || Boolean(profile.yaml?.canon_analysis),
+          });
+          renderedByProfile.set(profile.id, globalText ? renderText(globalText) : '');
+        }
+        const rendered = renderedByProfile.get(profile.id);
+        if (!rendered) continue;
 
         if (!injectedOwners.has(profile.id)) {
           injectedOwners.add(profile.id);
           lastReplacedIds.add(profile.id);
+          lastReplacedTexts.set(profile.id, rendered);
           lastReplacedCount++;
-          entries[i] = { ...clone(entry), content: renderText(globalText) };
+          entries[i] = { ...clone(entry), content: rendered };
         } else {
           // Mute secondary pure-static entry absorbed into this unified YAML card
           entries[i] = { ...clone(entry), content: '', disable: true, enabled: false };
@@ -442,8 +500,11 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
     applyLoaded,
     extractAdoptableCanonCards,
     getClassification: () => lastClassification,
-    getLastReplaced: () => ({ ids: new Set(lastReplacedIds), count: lastReplacedCount }),
-    resetTurnState: () => { lastReplacedIds = new Set(); lastReplacedCount = 0; },
+    getLastReplaced: () => ({ ids: new Set(lastReplacedIds), texts: new Map(lastReplacedTexts), count: lastReplacedCount }),
+    resetTurnState: () => { lastReplacedIds = new Set(); lastReplacedTexts = new Map(); lastReplacedCount = 0; },
+    // A different chat/card must never reuse the previous card's safe-entry map.
+    reset: () => { lastClassification = null; lastWorldMeta = null; lastReplacedIds = new Set(); lastReplacedTexts = new Map(); lastReplacedCount = 0; probeCache.clear(); },
+    canonProbes,
     // Clean no-ops for retired v1 PromptManager marker hooks
     attachPromptManager: () => () => {},
     applyCardPrompt: () => ({ preparedFields: 0 }),

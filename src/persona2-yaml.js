@@ -367,7 +367,27 @@ function normalizeStringList(val) {
  * Normalize parsed YAML into Persona 2.0 canonical document shape:
  *   { status?, character_profile, expression_guide, canon_analysis?, target_attitudes }
  */
+// Worldbook scans parse the same 100+ canon entries several times per pass
+// (classification, owner resolution, adoption). Cache by exact source text and
+// hand out clones so callers can still mutate their copy freely.
+const PARSE_CACHE = new Map();
+const PARSE_CACHE_LIMIT = 400;
+
 export function parsePersona2Yaml(rawText) {
+  const key = typeof rawText === 'string' ? rawText : null;
+  if (key !== null && key.length >= 120 && PARSE_CACHE.has(key)) {
+    const hit = PARSE_CACHE.get(key);
+    return hit ? clone(hit) : null;
+  }
+  const result = parsePersona2YamlUncached(rawText);
+  if (key !== null && key.length >= 120) {
+    if (PARSE_CACHE.size >= PARSE_CACHE_LIMIT) PARSE_CACHE.delete(PARSE_CACHE.keys().next().value);
+    PARSE_CACHE.set(key, result ? clone(result) : null);
+  }
+  return result;
+}
+
+function parsePersona2YamlUncached(rawText) {
   const doc = parseLooseYamlDocument(rawText);
   if (!doc) return null;
 

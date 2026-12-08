@@ -78,6 +78,8 @@ const SHARED_READONLY_VIEW_KEYS = new Set([
   'cards', 'batches', 'records', 'rawRecords', 'deletedRecords', 'focusArchives',
   'starredFloors', 'directoryOverrides',
   'documents', 'history', 'moduleSnapshots', 'merges', 'preview', 'actual',
+  // Already a fresh published copy from the persona controller (profiles cloned once per change).
+  'dynamicPersona',
 ]);
 
 function readViewState(){
@@ -102,7 +104,9 @@ function readViewState(){
       taskMonitor:()=>taskMonitor(viewAutomaticPlan()),
       playerName:()=>hostPlayerName(),
       // Compare source identities before the people view consumes/clones large fields.
-      peopleRevision:()=>{const settings=appScope.core.settings;return JSON.stringify([cardRevision,appScope.viewIdentity(appScope.state.dynamicPersona),appScope.viewIdentity(activeDictionary()),settings.aliases,settings.dynamicPersonaMvuMode,hostPlayerName()]);},
+      // Only the inputs the people view actually reads; per-turn persona status/injection
+      // updates must not rebuild the whole directory.
+      peopleRevision:()=>{const settings=appScope.core.settings,dp=appScope.state.dynamicPersona;return JSON.stringify([cardRevision,appScope.viewIdentity(dp?.profiles),appScope.viewIdentity(dp?.castingOverrides),appScope.viewIdentity(dp?.autoCastings),appScope.viewIdentity(dp?.directiveOverrides),appScope.viewIdentity(activeDictionary()),settings.aliases,settings.dynamicPersonaMvuMode,hostPlayerName()]);},
       merges:()=>appScope.workspace?.isCurrent()&&!appScope.state.stale?(appScope.state.merges??[]):[],
       injectionLog:()=>appScope.workspace?.isCurrent()?appScope.injectionLog?.state:null,
       dictionary:()=>activeDictionary(),
