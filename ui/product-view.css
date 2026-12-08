@@ -800,6 +800,26 @@
 #memo-product-shell .memo-people-toolbar input{min-width:0;width:min(320px,65%);min-height:44px;background:#201a20;border:1px solid #a6854a55;border-radius:7px;padding:9px 13px;font:14px/1.5 system-ui,sans-serif;color:#e0cba9}
 #memo-product-shell .memo-people-toolbar input:focus{outline:2px solid #c7a364;outline-offset:2px}
 #memo-product-shell .memo-people-toolbar button{min-height:44px;border:1px solid #a5844b77;border-radius:7px;padding:8px 16px;color:#ddc59d;background:#49303c;font:13px/1.5 system-ui,sans-serif;white-space:normal}
+#memo-product-shell .memo-people-role-filters{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+#memo-product-shell .memo-people-role-filters:empty{display:none}
+#memo-product-shell .memo-role-filter-chip{min-height:34px;padding:5px 12px;border:1px solid #a6854a44;border-radius:999px;background:#261d25;color:#c7b08e;font:12px/1.4 system-ui,sans-serif;cursor:pointer;transition:background .14s ease,border-color .14s ease,color .14s ease}
+#memo-product-shell .memo-role-filter-chip:hover{border-color:#c7a36488;color:#ead6b3}
+#memo-product-shell .memo-role-filter-chip.is-active{background:#49303c;border-color:#d4b47aaa;color:#f1dec0;font-weight:600}
+#memo-product-shell .memo-person-card-role{display:inline-block;align-self:flex-start;padding:2px 8px;border-radius:999px;border:1px solid #a6854a38;background:#372833;color:#cbb594;font:11px/1.45 system-ui,sans-serif}
+#memo-product-shell .memo-person-card-role.memo-casting-lead{background:#4b3048;border-color:#d9a97888;color:#f5dfb8}
+#memo-product-shell .memo-person-card-role.memo-casting-core{background:#2d3d3c;border-color:#84bfb588;color:#d6f0eb}
+#memo-product-shell .memo-person-card-role.memo-casting-support{background:#2b3545;border-color:#89a7cf77;color:#d7e5f7}
+#memo-product-shell .memo-person-card-role.memo-casting-guest{background:#302826;border-color:#9e896955;color:#bfa989}
+#memo-product-shell .memo-quick-casting{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+#memo-product-shell .memo-casting-pill{min-height:30px;padding:4px 11px;border:1px solid #a6854a4a;border-radius:999px;background:#271e26;color:#c9b291;font:12px/1.35 system-ui,sans-serif;cursor:pointer;transition:background .12s ease,border-color .12s ease,color .12s ease}
+#memo-product-shell .memo-casting-pill:hover{border-color:#d4b47a99;color:#efe0c4}
+#memo-product-shell .memo-casting-pill.is-active{background:#523442;border-color:#dfb978cc;color:#f7e5c6;font-weight:600}
+#memo-product-shell .memo-people-minor-drawer{margin-top:20px;border:1px solid #a5844a36;border-radius:11px;background:#231b2288;overflow:hidden}
+#memo-product-shell .memo-people-minor-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:12px 16px;list-style:none;cursor:pointer;color:#cfb894;font:500 13px/1.5 system-ui,"Microsoft YaHei UI",sans-serif}
+#memo-product-shell .memo-people-minor-summary::-webkit-details-marker{display:none}
+#memo-product-shell .memo-people-minor-summary small{color:#a99271;font-weight:400;font-size:12px}
+#memo-product-shell .memo-people-minor-drawer[open]>.memo-people-minor-summary{border-bottom:1px solid #a5844a2e;background:#2f222c77}
+#memo-product-shell .memo-person-grid-minor{padding:14px 16px 16px}
 #memo-product-shell .memo-person-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:17px;align-items:stretch}
 #memo-product-shell .memo-person-grid>.memo-person-card{display:flex;flex-direction:column;gap:0;min-width:0;width:100%;padding:0;border:1px solid #a6854a44;border-radius:12px;overflow:hidden;text-align:left;background:linear-gradient(150deg,#30232d,#241c24);color:#e1ccab;box-shadow:0 8px 20px #0002;transition:transform .16s ease,border-color .16s ease,background .16s ease;white-space:normal}
 #memo-product-shell .memo-person-grid>.memo-person-card:hover{transform:translateY(-3px);border-color:#c3a16b99;background:#352631}

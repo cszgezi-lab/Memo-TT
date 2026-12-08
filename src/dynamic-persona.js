@@ -1259,13 +1259,20 @@ export function createDynamicPersona({settings,getWorkspace,readRange,historyTai
   async function setCasting(name,patch){
     check();const bound=currentWorkspace;name=String(name??'').trim();personaAliases([name]);
     if(!name)throw new Error('请选择人物');
+    const applyPatch=()=>{
+      const identity=personaIdentity({previous:data.profiles,dictionary:dictionary(),aliases:settings().aliases});
+      const resolvedName=identity.resolve(name)?.name??name;
+      const prior=data.castingOverrides?.[foldName(resolvedName)]??data.profiles.find(p=>foldName(p.name)===foldName(resolvedName))?.casting;
+      const casting=editPersonaCasting(prior,patch),castingOverrides=rememberPersonaCasting(data.castingOverrides,{name:resolvedName,casting});
+      return {...data,castingOverrides,profiles:data.profiles.map(p=>applyPersonaCasting(p,castingOverrides))};
+    };
+    // Optimistically update in-memory state immediately so UI responds without waiting on serial batch queue or disk IPC.
+    data=applyPatch();
+    emit();
     await transact(async()=>{
       check(bound);
-      const identity=personaIdentity({previous:data.profiles,dictionary:dictionary(),aliases:settings().aliases});
-      name=identity.resolve(name)?.name??name;
-      const prior=data.castingOverrides?.[foldName(name)]??data.profiles.find(p=>foldName(p.name)===foldName(name))?.casting;
-      const casting=editPersonaCasting(prior,patch),castingOverrides=rememberPersonaCasting(data.castingOverrides,{name,casting});
-      await save({...data,castingOverrides,profiles:data.profiles.map(p=>applyPersonaCasting(p,castingOverrides))},bound);
+      const next=applyPatch();
+      await save(next,bound);
     });
   }
   function directivePerson(name){

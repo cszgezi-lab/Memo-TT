@@ -80,6 +80,7 @@ const SECTION_FIELD_ALIASES = Object.freeze({
   microSummaries: EVENT_FIELD_ALIASES,
   characterUpdates: new Map([
     ['姓名', 'name'], ['人物', 'name'], ['角色', 'name'], ['名称', 'name'], ['name', 'name'],
+    ['定位', 'role'], ['角色定位', 'role'], ['剧情定位', 'role'], ['role', 'role'],
     ['属性', 'attributes'], ['人物属性', 'attributes'], ['核心属性', 'attributes'], ['attributes', 'attributes'],
     ['人设变化', 'personaShift'], ['态度变化', 'personaShift'], ['阶段变化', 'personaShift'], ['人设', 'personaShift'], ['personaShift', 'personaShift'],
     ['心迹', 'innerLife'], ['角色心迹', 'innerLife'], ['内心', 'innerLife'], ['内心独白', 'innerLife'], ['innerLife', 'innerLife'],

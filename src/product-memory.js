@@ -12,6 +12,7 @@ import { factValidity, awarenessAssociationSupported } from './memory-evidence.j
 import { originalSourceText, sourceRecallExcerpt, sourceQuote, evidenceTerms, sourceEvidenceQuery, projectSourceForRecall } from './source-recall-evidence.js';
 import { innerLifeText, importantDialoguePacket,markDiaryHistory,characterKeepsakes } from './character-journal.js';
 import { skillEvidencePacket } from './product-skill-evidence.js';
+import { extractLatestPointTime } from './memo2-schema.js';
 import { recallMemoryMemo2 } from './memo2-recall.js';
 
 export const CATEGORY_LABELS = Object.freeze({ events: '事件', awarenessChanges: '知情', entityFactChanges: '人物与事实', relationshipChanges: '关系', personaChanges: '人设变化', commitmentChanges: '约定', performanceHints: '演绎参考', summaryView: '楼层摘要', conflicts: '冲突与疑点', knowledge: '资料' });
@@ -133,8 +134,22 @@ function* memoryCardSteps(records = {}, { hidden = [], knowledge = [], includeAw
       const associated = awarenessFor(refIds);
       const awareness = category==='awarenessChanges'?[record]:associated.filter(a=>category!=='events'||awarenessAssociationSupported(a,record));
       const followUps = followUpsFor(refIds).filter(a => a.id !== record.id);
-      const description = recordDescription({...record,category});
-      const card={ ...enrichRetrievalMetadata(clone(record),[description,...(record.keyDialogues??[]).map(q=>q.text)].join('\n')), id: record.id, category, description, awareness, followUps, temporal: record.temporal ?? record.storyTime ?? record.time ?? null };
+      const rawCopy = clone(record);
+      if (rawCopy.memo2Version === 2 && ['entityFactChanges', 'personaChanges', 'performanceHints'].includes(category)) {
+        if (typeof rawCopy.temporal?.occurredAt === 'string') {
+          rawCopy.temporal = { ...rawCopy.temporal, occurredAt: extractLatestPointTime(rawCopy.temporal.occurredAt) };
+        }
+        if (['personaChanges', 'performanceHints'].includes(category) && typeof rawCopy.context === 'string' && (rawCopy.context.match(/、/gu) ?? []).length >= 3) {
+          const singleQuoteCtx = Array.isArray(rawCopy.keyDialogues) && rawCopy.keyDialogues.length === 1 && rawCopy.keyDialogues[0]?.context
+            ? String(rawCopy.keyDialogues[0].context).trim()
+            : '';
+          if (category === 'personaChanges') rawCopy.context = singleQuoteCtx || '本阶段剧情';
+          else if (singleQuoteCtx) rawCopy.context = singleQuoteCtx;
+          else delete rawCopy.context;
+        }
+      }
+      const description = recordDescription({...rawCopy,category});
+      const card={ ...enrichRetrievalMetadata(rawCopy,[description,...(rawCopy.keyDialogues??[]).map(q=>q.text)].join('\n')), id: rawCopy.id, category, description, awareness, followUps, temporal: rawCopy.temporal ?? rawCopy.storyTime ?? rawCopy.time ?? null };
       if(category==='events'&&sourcedFloorDetails.has(record.id))card.linkedFloorText=sourcedFloorDetails.get(record.id).join('\n');
       card.importanceLevel=recordImportance({...record,category});
       if(category==='events' && awareness.length!==associated.length)card.associationReviewCount=associated.length-awareness.length;

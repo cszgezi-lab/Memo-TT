@@ -1,2 +1,2 @@
-export const PRODUCT_VERSION = '2.1.3';
+export const PRODUCT_VERSION = '2.1.4';
 export const PRODUCT_REPOSITORY = 'https://github.com/cszgezi-lab/Memo-TT';

@@ -1293,9 +1293,11 @@ export async function recallMemoryMemo2(cards, query, settings, {
     ...nativeMacros.filter(c => cardMaxFloor(c) < warmCutoff && !warmIds.has(c.id)),
     // Also allow searching archived/completed threads if queried directly
     ...activeCards.filter(c => c.category === 'commitmentChanges' && isTerminalThreadState(c.state) && cardMaxFloor(c) < warmCutoff),
-    // Also allow searching legacy standalone awareness records ONLY when explicitly topic-matched and not already covered by Hot/Warm events
+    // Also allow searching legacy standalone awareness records ONLY when explicitly topic-matched and not already covered by Hot/Warm events.
+    // Memo 2.0 event-derived awareness rows (`memo2Version === 2`) never recall detached from their parent event's knownBy/infoGap!
     ...activeCards.filter(c =>
       c.category === 'awarenessChanges' &&
+      c.memo2Version !== 2 &&
       c.standaloneRecall !== false &&
       (!c.eventRef || (!hotIds.has(c.eventRef) && !warmIds.has(c.eventRef))) &&
       !['explicitly_unaware', 'mistaken'].includes(String(c.status ?? c.knowledgeStatus ?? '').toLowerCase())

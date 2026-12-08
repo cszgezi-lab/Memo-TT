@@ -138,6 +138,34 @@ function normalizeEventStatus(raw) {
   return s.slice(0, 24);
 }
 
+export function normalizeCharacterRole(raw) {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  if (/^(?:主角|男主|女主|男主角|女主角|核心主角|第一主角|lead)$/iu.test(s)) return 'lead';
+  if (/^(?:重要配角|核心配角|主要配角|重要角色|核心角色|主要角色|重要|核心|core)$/iu.test(s)) return 'core';
+  if (/^(?:配角|常规配角|次要角色|次要配角|常驻配角|support)$/iu.test(s)) return 'support';
+  if (/^(?:客串|龙套|路人|杂兵|背景角色|一次性角色|过场角色|guest)$/iu.test(s)) return 'guest';
+  return '';
+}
+
+/**
+ * Extract the current point-in-time endpoint when an event's temporal text is a multi-day
+ * evolution span (e.g. "2010-05-18 晚间 至 2010-06-21 晚间 19:55" -> "2010-06-21 晚间 19:55"),
+ * while keeping same-day hour ranges ("2010-06-21 19:00 至 19:55") intact so the date isn't lost.
+ */
+export function extractLatestPointTime(rawTime) {
+  const s = String(rawTime ?? '').trim();
+  if (!s) return '';
+  const parts = s.split(/\s+(?:至|到|~|～|—|--)\s+/u).map(p => p.trim()).filter(Boolean);
+  if (parts.length >= 2) {
+    const tail = parts.at(-1);
+    if (/(?:\d{4}[-年/.]\d{1,2}|\d{1,2}月\d{1,2}[日号]|第\s*\d+\s*[天日章回周])/u.test(tail)) {
+      return tail;
+    }
+  }
+  return s;
+}
+
 function normalizeEvolutionSteps(raw) {
   if (!raw) return [];
   if (Array.isArray(raw)) {
@@ -480,9 +508,11 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
       awarenessChanges.push({
         id: stableRecordId('m2-aware', [id, cleanPerson, 'known']),
         memo2Version: 2,
+        standaloneRecall: false,
         eventRef: id,
         person: cleanPerson,
         knowledge: `${title}：${recallSummaryText}`,
+        ...(infoGap ? { infoGap } : {}),
         status: 'known',
         via: 'witnessed',
         learnedAt: time || { kind: 'unknown' },
@@ -637,16 +667,34 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
   }
 
   // 5. 人物更新 -> entityFactChanges + personaChanges / performanceHints (innerLife + keyDialogues)
+  const msgById = new Map((sourceMessages ?? []).map(m => [m.id, m]));
   for (const [cIdx, cu] of (parsed?.characterUpdates ?? []).entries()) {
     const name = String(cu?.name ?? '').trim();
     if (!name || /^(?:无|空|未知|null|none)$/i.test(name)) continue;
+    const inferredRole = normalizeCharacterRole(cu.role);
     const baseRefs = matchSourceRefs(cu.floors, sourceMessages);
     const charCompact = compactAnchorRefs(baseRefs, sourceMessages, {
       mustMatchTerms: [name],
       starredFloorSet,
       maxRefs: 3,
     });
-    const time = String(cu.time ?? '').trim() || macroTime;
+    const { parsed: dialogueCands } = parseDialogueCandidates(cu.keyDialogues, name);
+    const { verified: verifiedDialogues, extraRefs: dialogueRefs } = resolveVerifiedDialogues(dialogueCands, sourceMessages);
+    const mergedRefs = mergeUniqueRefs(baseRefs, dialogueRefs);
+    let charFloorTime = '';
+    for (let i = mergedRefs.length - 1; i >= 0; i--) {
+      const m = msgById.get(mergedRefs[i]?.sourceId);
+      if (m && String(m.text ?? '').includes(name) && typeof m.sceneTime === 'string' && m.sceneTime.trim()) {
+        charFloorTime = m.sceneTime.trim();
+        break;
+      }
+    }
+    const personFold = foldName(name);
+    const personEventTime = [...events]
+      .reverse()
+      .find(e => (e.participants ?? []).some(p => foldName(p) === personFold))
+      ?.temporal?.occurredAt || '';
+    const time = extractLatestPointTime(String(cu.time ?? '').trim() || charFloorTime || personEventTime || macroTime);
 
     const attrEntries = cu.attributes && typeof cu.attributes === 'object' && !Array.isArray(cu.attributes)
       ? Object.entries(cu.attributes)
@@ -663,6 +711,7 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
         entity: name,
         field,
         to: val,
+        ...(inferredRole ? { inferredRole } : {}),
         ...(time ? { temporal: { occurredAt: time } } : {}),
         ...(charCompact.floorSpans ? { floorSpans: charCompact.floorSpans } : {}),
         epistemicStatus: 'observed',
@@ -675,15 +724,15 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
     const cleanPersona = /^(?:无|空|未变|null|none|\[\])$/i.test(personaShift) ? '' : personaShift;
     const innerLifeRaw = String(cu.innerLife ?? '').trim();
     const cleanInner = /^(?:无|空|未知|null|none|\[\])$/i.test(innerLifeRaw) ? '' : innerLifeRaw;
-    const { parsed: dialogueCands } = parseDialogueCandidates(cu.keyDialogues, name);
-    const { verified: verifiedDialogues, extraRefs: dialogueRefs } = resolveVerifiedDialogues(dialogueCands, sourceMessages);
-    const mergedRefs = mergeUniqueRefs(baseRefs, dialogueRefs);
     const personaCompact = compactAnchorRefs(mergedRefs, sourceMessages, {
       mustKeepRefs: dialogueRefs,
       mustMatchTerms: [name],
       starredFloorSet,
       maxRefs: 4,
     });
+    const singleQuoteContext = verifiedDialogues.length === 1 && verifiedDialogues[0]?.context
+      ? String(verifiedDialogues[0].context).trim()
+      : '';
     const innerLifeObj = cleanInner
       ? {
           stage: '本阶段心声',
@@ -700,9 +749,10 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
         id: stableRecordId('m2-char-persona', [minFloor, maxFloor, cIdx, name, cleanPersona.slice(0, 60)]),
         memo2Version: 2,
         subject: name,
+        ...(inferredRole ? { inferredRole } : {}),
         aspect: '阶段变化',
         object: '当前处境',
-        context: macroLocation || '本阶段剧情',
+        context: singleQuoteContext || '本阶段剧情',
         scope: '剧情阶段',
         expiresAt: null,
         description: cleanPersona,
@@ -719,8 +769,9 @@ export function memo2ToDraftBundle(parsed, { sourceMessages = [], bridgeMessages
         id: stableRecordId('m2-char-hint', [minFloor, maxFloor, cIdx, name, (cleanInner || verifiedDialogues[0]?.text || '').slice(0, 60)]),
         memo2Version: 2,
         subject: name,
+        ...(inferredRole ? { inferredRole } : {}),
         description: cleanInner || `${name}的关键台词记录`,
-        ...(macroLocation ? { context: macroLocation } : {}),
+        ...(singleQuoteContext ? { context: singleQuoteContext } : {}),
         ...(time ? { temporal: { occurredAt: time } } : {}),
         ...(innerLifeObj ? { innerLife: innerLifeObj } : {}),
         ...(verifiedDialogues.length ? { keyDialogues: verifiedDialogues } : {}),

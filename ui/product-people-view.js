@@ -5,7 +5,7 @@ import { characterKeepsakes } from '../src/character-journal.js';
 import { characterRecordSubjects, explicitSubjectNames, factKey, factValue, cashUnit, attributeFieldGroups } from '../src/product-person-profiles.js';
 import { sourceLabel, recordTitle, epistemicLabel } from '../src/product-narrative.js';
 import { esc } from '../src/product-settings-ui.js';
-import {PERSONA_GENDERS,PERSONA_ROLES,personaCasting,personaCastingLabel,personaAttentionWeight,applyPersonaCasting} from '../src/persona-casting.js';
+import {PERSONA_GENDERS,PERSONA_ROLES,personaCasting,personaCastingLabel,personaAttentionWeight,applyPersonaCasting,editPersonaCasting} from '../src/persona-casting.js';
 import {markMemoryStates} from '../src/memory-current-state.js';
 import {consolidateEvolvingEvents} from '../src/memo2-schema.js';
 import {sha256,makeId} from '../src/utils.js';
@@ -34,6 +34,48 @@ export function relationshipThreads(rows = [], resolve = nameKey) {
     groups.get(key).rows.push(row);
   }
   return [...groups.values()].map(group => ({ ...group, latest: group.rows[0] }));
+}
+
+export function isMinorPasserby(group) {
+  const role = group?.casting?.role ?? 'unknown';
+  if (group?.casting?.playerControlled || ['lead', 'core', 'support'].includes(role)) return false;
+  if (role === 'guest') return true;
+  if ((group?.profiles?.length ?? 0) > 0 || (group?.userDirectives?.length ?? 0) > 0) return false;
+  const gKey = nameKey(group?.name ?? '');
+  const ownDialogueCount = (group?.dialogues ?? []).filter(d => nameKey(d?.subject ?? '') === gKey).length;
+  const ownDossierCount = (group?.fieldCount ?? 0)
+    + (group?.relationshipThreads?.length ?? 0)
+    + (group?.personaChanges?.length ?? 0)
+    + (group?.diaries?.length ?? 0)
+    + ownDialogueCount;
+  return ownDossierCount === 0;
+}
+
+function personRoleTier(group) {
+  const c = group?.casting ?? {};
+  if (c.playerControlled || c.role === 'lead') return 5;
+  if (c.role === 'core') return 4;
+  if (c.role === 'support') return 3;
+  if (c.role === 'guest' || group?.isMinor) return 1;
+  return 2;
+}
+
+function personRichnessScore(group) {
+  const evCount = (group?.records ?? []).filter(r => r?.category === 'events').length;
+  return (group?.fieldCount ?? 0) * 4
+    + (group?.relationshipThreads?.length ?? 0) * 5
+    + (group?.personaChanges?.length ?? 0) * 3
+    + (group?.diaries?.length ?? 0) * 2
+    + (group?.dialogues?.length ?? 0) * 2
+    + (group?.commitments?.length ?? 0) * 2
+    + Math.min(20, evCount);
+}
+
+export function comparePeopleGroups(a, b) {
+  return (personRoleTier(b) - personRoleTier(a))
+    || (personRichnessScore(b) - personRichnessScore(a))
+    || ((b?.latestFloor ?? -1) - (a?.latestFloor ?? -1))
+    || a.name.localeCompare(b.name, 'zh-CN');
 }
 
 /** A disposable reading projection. No writes, identity merges or new records. */
@@ -121,20 +163,32 @@ export function peopleGroups(snapshot = {}) {
   }
   return [...groups.values()].map(group => {
     const attributeFields=attributeFieldGroups(group.facts,group.name);
-    return {
+    let casting=personaCasting(applyPersonaCasting({name:group.name,casting:group.profiles[0]?.casting},snapshot.dynamicPersona?.castingOverrides).casting);
+    if(!casting.manual?.role && casting.role==='unknown'){
+      const inferredRow=newestFirst(group.records).find(r=>typeof r?.inferredRole==='string'&&Object.hasOwn(PERSONA_ROLES,r.inferredRole)&&r.inferredRole!=='unknown');
+      if(inferredRow)casting={...casting,role:inferredRow.inferredRole};
+    }
+    const userDirectives=Object.hasOwn(snapshot.dynamicPersona?.directiveOverrides??{},nameKey(group.name))?snapshot.dynamicPersona.directiveOverrides[nameKey(group.name)]:group.profiles[0]?.userDirectives??[];
+    const profilesProjected=currentPersonaProfiles(group.profiles, settings.dynamicPersonaMvuMode);
+    const relThreads=relationshipThreads(group.relationships, name => identity.resolve(name)?.key ?? nameKey(name));
+    const latestFloor=Math.max(-1,...(group.records??[]).map(floorOf));
+    const enriched={
     ...group,
-    casting:applyPersonaCasting({name:group.name,casting:group.profiles[0]?.casting},snapshot.dynamicPersona?.castingOverrides).casting,
-    userDirectives:Object.hasOwn(snapshot.dynamicPersona?.directiveOverrides??{},nameKey(group.name))?snapshot.dynamicPersona.directiveOverrides[nameKey(group.name)]:group.profiles[0]?.userDirectives??[],
+    casting,
+    userDirectives,
     indexWords:(dictionary.entries??[]).find(e=>nameKey(e.name)===nameKey(group.name))?.indexWords??[],
     profileSources: group.profiles,
-    profiles: currentPersonaProfiles(group.profiles, settings.dynamicPersonaMvuMode),
+    profiles: profilesProjected,
     attributeFields, fieldCount: attributeFields.length,
     relationships: newestFirst(group.relationships),
-    relationshipThreads: relationshipThreads(group.relationships, name => identity.resolve(name)?.key ?? nameKey(name)),
+    relationshipThreads: relThreads,
     commitments: newestFirst(markMemoryStates(group.commitments,{dictionary})),
     personaChanges: newestFirst(group.personaChanges),
+    latestFloor,
     };
-  }).sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    enriched.isMinor = isMinorPasserby(enriched);
+    return enriched;
+  }).sort(comparePeopleGroups);
 }
 
 export function peopleHTML() {
@@ -142,7 +196,7 @@ export function peopleHTML() {
     <div class="memo-top"><h3>人物</h3><span data-people-count class="memo-help" role="status"></span></div>
     <div class="memo-people-wrap">
       <div class="memo-people-catalog" data-people-catalog><div class="memo-person-directory" data-people-strip role="region" aria-label="人物卡片">
-        <div class="memo-people-toolbar"><input type="search" data-people-search placeholder="搜角色" aria-label="查找人物" autocomplete="off"><button type="button" data-people-add="person">新角色</button></div><div class="memo-person-grid" data-people-grid></div>
+        <div class="memo-people-toolbar"><input type="search" data-people-search placeholder="搜角色" aria-label="查找人物" autocomplete="off"><button type="button" data-people-add="person">新角色</button></div><div class="memo-people-role-filters" data-people-role-filters></div><div class="memo-person-grid" data-people-grid></div><div data-people-minor-wrap></div>
       </div></div>
       <section class="memo-card memo-people-compose" data-people-compose hidden aria-label="人物编辑"><h4 data-people-compose-title></h4><label data-people-compose-name-label>姓名<input data-people-compose-name maxlength="32"></label><label data-people-compose-field-label><span data-people-compose-field-caption>属性名称</span><input data-people-compose-field maxlength="80"></label><label data-people-compose-text-label>内容<textarea data-people-compose-text rows="4" maxlength="12000"></textarea></label><div class="memo-actions"><button type="button" data-people-compose-save>保存</button><button type="button" data-people-compose-cancel>取消</button></div></section>
       <article data-people-detail class="memo-people-reading" aria-label="人物阅读区" hidden></article>
@@ -160,9 +214,17 @@ export function personAvatarHTML(group, src = '') {
 
 export function personCardHTML(group, avatar = '') {
   const casting = personaCasting(group.casting ?? group.profiles?.[0]?.casting);
-  const stats = `${group.fieldCount ?? 0} 项属性 · ${group.profiles?.length ?? 0} 份档案`;
+  const relCount = group.relationshipThreads?.length ?? 0;
+  const evCount = (group.records ?? []).filter(r => r?.category === 'events').length;
+  const metaParts = [];
+  if (group.fieldCount) metaParts.push(`${group.fieldCount} 项属性`);
+  if (relCount) metaParts.push(`${relCount} 组关系`);
+  if (!metaParts.length && evCount) metaParts.push(`${evCount} 段经历`);
+  if (group.profiles?.length) metaParts.push(`${group.profiles.length} 份档案`);
+  const stats = metaParts.join(' · ') || '暂无详细属性';
+  const roleBadgeClass = casting.role !== 'unknown' ? ` memo-casting-${casting.role}` : '';
   return `<button type="button" class="memo-person-card" data-people-key="${esc(group.key)}" aria-label="查看${esc(group.name)}的人物档案">
-    ${personAvatarHTML(group, avatar)}<span class="memo-person-card-content"><strong class="memo-person-card-title">${esc(group.name)}</strong><span class="memo-person-card-role">${esc(group.ambiguous ? '称呼待归属' : personaCastingLabel(casting))}</span><span class="memo-person-card-meta">${esc(stats)}</span></span><span class="memo-person-card-caret" aria-hidden="true">›</span>
+    ${personAvatarHTML(group, avatar)}<span class="memo-person-card-content"><strong class="memo-person-card-title">${esc(group.name)}</strong><span class="memo-person-card-role${roleBadgeClass}">${esc(group.ambiguous ? '称呼待归属' : personaCastingLabel(casting))}</span><span class="memo-person-card-meta">${esc(stats)}</span></span><span class="memo-person-card-caret" aria-hidden="true">›</span>
   </button>`;
 }
 
@@ -322,7 +384,14 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
     const rows=cards.filter(c=>c.customModuleId===m.id&&c.fieldId===f.id&&[group.name,...group.aliases].some(n=>nameKey(n)===nameKey(c.entity??c.entityId??m.subject)));
     return `<section class="memo-field-group"><header><span>${esc(f.label)}</span>${m.mode==='manual'?`<button type="button" data-people-module-value="${esc(m.id)}" data-module-field="${esc(f.id)}">新增</button>`:''}</header>${rows.map(c=>`<p>${esc(recordDescription(c))}</p>`).join('')||'<p class="memo-help">暂无记录。</p>'}</section>`;
   }).join(''))).join('');
-  return `<div class="memo-person-detail-head"><button type="button" data-people-back>返回人物</button><div class="memo-person-identity">${personAvatarHTML(group, avatar)}<div><h4 data-people-title tabindex="-1">${esc(group.name)}</h4><p class="memo-help">${esc(personaCastingLabel(casting))}</p></div></div><p class="memo-person-detail-stats memo-help">${esc(stats)}</p></div><div class="memo-person-categories">
+  const quickCastingHTML = !group.ambiguous
+    ? `<div class="memo-quick-casting" data-quick-casting aria-label="快速角色定位">${
+        [['lead', '主角'], ['core', '重要配角'], ['support', '配角'], ['guest', '客串']]
+          .map(([rKey, rLabel]) => `<button type="button" class="memo-casting-pill${casting.role === rKey ? ' is-active' : ''}" data-quick-role="${rKey}" aria-pressed="${casting.role === rKey}">${rLabel}</button>`)
+          .join('')
+      }<button type="button" class="memo-casting-pill${casting.playerControlled ? ' is-active' : ''}" data-quick-player aria-pressed="${casting.playerControlled}">玩家扮演</button></div>`
+    : '';
+  return `<div class="memo-person-detail-head"><button type="button" data-people-back>返回人物</button><div class="memo-person-identity">${personAvatarHTML(group, avatar)}<div><h4 data-people-title tabindex="-1">${esc(group.name)}</h4><p class="memo-help">${esc(personaCastingLabel(casting))}</p>${quickCastingHTML}</div></div><p class="memo-person-detail-stats memo-help">${esc(stats)}</p></div><div class="memo-person-categories">
     ${personCategory('basic', '基本资料', '姓名、头像与定位', basic)}
     ${personCategory('emphasis', '强调', emphasis.length?`${emphasis.length} 条`:'未设置', emphasisHTML||'<p class="memo-help">请先确认此称呼对应的人物。</p>')}
     ${personCategory('attributes', '人物属性', `${group.fieldCount} 项属性`, fieldGroup('属性',group.fieldCount,factRows,'还没有属性记录。',{category:'entityFactChanges',add:'attribute'}))}
@@ -341,16 +410,18 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
   if (!root) return { paint(){}, focus(){}, select(){} };
   const $ = selector => root.querySelector?.(selector);
   const composeNode=$('[data-people-compose]');
-  let scope, avatarScope, stamp = '', rendered = '', renderedPerson='', groups = [], selected = '', editing = '', stripStamp = '', query = '', composing = false, sourceCards = [], avatarRevision = avatarStore.revision, draft=null, sourceModules=[];
+  let scope, avatarScope, stamp = '', rendered = '', renderedPerson='', groups = [], selected = '', editing = '', stripStamp = '', query = '', roleFilter = 'active', minorOpen = false, composing = false, sourceCards = [], avatarRevision = avatarStore.revision, draft=null, sourceModules=[];
   const origins = row => (row.origins?.length ? row.origins : [row]).map(origin => {
     const record=sourceCards.flatMap(c=>c.mergedParts?.length?c.mergedParts:[c]).find(c=>c.id===origin.recordId);
     if(!record)throw new Error('来源记忆已变化，请刷新人物页');
     return {...origin,expected:sha256(record)};
   });
-  const filter = () => {
+  const matchesQuery = g => {
     const needle = nameKey(query);
-    return groups.filter(g => [g.name, ...g.aliases].some(n => nameKey(n).includes(needle)));
+    if (!needle) return true;
+    return [g.name, ...g.aliases].some(n => nameKey(n).includes(needle));
   };
+  const filter = () => groups.filter(matchesQuery);
   // Device decoration must not turn a completed business mutation into an
   // apparent failed rename, merge or deletion when localStorage is full.
   function maintainAvatar(actionScope, group, action, savedLabel) {
@@ -358,28 +429,84 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
     try { action(); avatarRevision = avatarStore.revision; return null; }
     catch (error) { return { message: `${savedLabel}；本机头像未调整：${error?.message || '保存失败'}。`, level: 'warning' }; }
   }
+  function applyOptimisticCasting(group, patch) {
+    if (!group || group.ambiguous) return;
+    const nextCasting = editPersonaCasting(group.casting, patch);
+    group.casting = nextCasting;
+    group.isMinor = isMinorPasserby(group);
+    groups.sort(comparePeopleGroups);
+    rendered = '';
+    stripStamp = '';
+    draw(true);
+    const targetName = group.name;
+    Promise.resolve()
+      .then(() => app.setPersonCasting(targetName, patch))
+      .catch(error => {
+        stamp = '';
+        paint(app.state);
+        void run(async () => { throw error; }, { name: 'dynamic-persona' });
+      });
+  }
+
   function draw(rebuildStrip = true) {
     if (composing) return;
-    const visible = filter();
+    const allMatched = filter();
+    const totalMainCount = groups.filter(g => !g.isMinor).length;
+    const totalMinorCount = groups.filter(g => g.isMinor).length;
+    const coreCount = groups.filter(g => g.casting?.playerControlled || ['lead', 'core'].includes(g.casting?.role)).length;
+    const supportCount = groups.filter(g => !g.isMinor && !g.casting?.playerControlled && !['lead', 'core'].includes(g.casting?.role)).length;
     if(draft&&(draft.scope!==scope||(draft.kind==='person'?Boolean(selected):draft.key!==selected)))closeCompose();
-    if (!visible.some(g => g.key === selected)) selected = '';
-    const group = visible.find(g => g.key === selected);
-    $('[data-people-count]').textContent = `${groups.length} 位人物`;
+    if (!groups.some(g => g.key === selected)) selected = '';
+    const group = groups.find(g => g.key === selected);
+    $('[data-people-count]').textContent = totalMinorCount > 0
+      ? `${totalMainCount} 位主要角色 · ${totalMinorCount} 位客串已收纳`
+      : `${groups.length} 位人物`;
+
+    let mainVisible = [];
+    let minorVisible = [];
+    if (roleFilter === 'core') {
+      mainVisible = allMatched.filter(g => g.casting?.playerControlled || ['lead', 'core'].includes(g.casting?.role));
+    } else if (roleFilter === 'support') {
+      mainVisible = allMatched.filter(g => !g.isMinor && !g.casting?.playerControlled && !['lead', 'core'].includes(g.casting?.role));
+    } else {
+      mainVisible = allMatched.filter(g => !g.isMinor);
+      minorVisible = allMatched.filter(g => g.isMinor);
+    }
+
+    const filterChipsMarkup = groups.length > 0
+      ? [
+          ['active', `主要角色 (${totalMainCount})`],
+          ['core', `主角·重要 (${coreCount})`],
+          ['support', `配角 (${supportCount})`],
+        ].map(([fKey, fLabel]) => `<button type="button" class="memo-role-filter-chip${roleFilter === fKey ? ' is-active' : ''}" data-people-role-filter="${fKey}" aria-pressed="${roleFilter === fKey}">${esc(fLabel)}</button>`).join('')
+      : '';
+
     const strip = $('[data-people-strip]');
     const searchMarkup = `<div class="memo-people-toolbar"><input type="search" data-people-search placeholder="搜角色" aria-label="查找人物" autocomplete="off" value="${esc(query)}"><button type="button" data-people-add="person">新角色</button></div>`;
-    const cardsMarkup = visible.map(g => personCardHTML(g, avatarStore.read(avatarScope, g))).join('')
-      || `<p class="memo-person-empty">${groups.length ? '没有匹配的角色，试试其他姓名或别称。' : '还没有人物。整理一段聊天后会自动出现，也可以直接新建一个角色。'}</p>`;
-    const stripMarkup = searchMarkup + `<div class="memo-person-grid" data-people-grid>${cardsMarkup}</div>`;
+    const cardsMarkup = mainVisible.map(g => personCardHTML(g, avatarStore.read(avatarScope, g))).join('')
+      || (minorVisible.length && query.trim()
+        ? `<p class="memo-person-empty">主要角色中无匹配项，已在下方客串折叠区找到 ${minorVisible.length} 位角色。</p>`
+        : `<p class="memo-person-empty">${groups.length ? (roleFilter !== 'active' ? '当前定位分类下还没有角色，点击角色详情顶部的定位胶囊即可归类。' : '没有匹配的角色，试试其他姓名或别称。') : '还没有人物。整理一段聊天后会自动出现，也可以直接新建一个角色。'}</p>`);
+    const shouldOpenMinor = minorOpen || (Boolean(query.trim()) && minorVisible.length > 0 && mainVisible.length === 0);
+    const minorMarkup = minorVisible.length
+      ? `<details class="memo-people-minor-drawer" data-people-minor-drawer${shouldOpenMinor ? ' open' : ''}><summary class="memo-people-minor-summary"><span>客串与单次提及角色</span><small>${minorVisible.length} 位 · 默认收纳，点击展开</small></summary><div class="memo-person-grid memo-person-grid-minor">${minorVisible.map(g => personCardHTML(g, avatarStore.read(avatarScope, g))).join('')}</div></details>`
+      : '';
+    const stripMarkup = searchMarkup + filterChipsMarkup + cardsMarkup + minorMarkup;
     if (strip && rebuildStrip && stripStamp !== stripMarkup) {
       const left=strip.scrollLeft??0;
       stripStamp = stripMarkup;
       if (typeof strip.querySelector === 'function') {
-        // Keep the browser's input node, selection and IME session intact.
         const search = $('[data-people-search]');
         if (search) { if (search.value !== query) search.value = query; }
+        const roleFiltersNode = strip.querySelector('[data-people-role-filters]');
+        if (roleFiltersNode) roleFiltersNode.innerHTML = filterChipsMarkup;
         const grid = strip.querySelector('[data-people-grid]');
         if (grid) grid.innerHTML = cardsMarkup;
-      } else strip.innerHTML = stripMarkup;
+        const minorWrap = strip.querySelector('[data-people-minor-wrap]');
+        if (minorWrap) minorWrap.innerHTML = minorMarkup;
+      } else {
+        strip.innerHTML = `${searchMarkup}<div class="memo-people-role-filters" data-people-role-filters>${filterChipsMarkup}</div><div class="memo-person-grid" data-people-grid>${cardsMarkup}</div><div data-people-minor-wrap>${minorMarkup}</div>`;
+      }
       strip.scrollLeft=left;
     }
     const allProfiles = groups.flatMap(g => g.profiles);
@@ -436,7 +563,7 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
     const nextAvatarScope = snapshot.scope ?? snapshot.core?.scope ?? app?.core?.state?.scope ?? null;
     const nextScope = JSON.stringify(nextAvatarScope);
     if (scope !== nextScope) {
-      scope = nextScope; closeCompose(); selected = ''; stamp = ''; rendered = ''; renderedPerson='';editing = ''; stripStamp = ''; query = ''; composing = false;
+      scope = nextScope; closeCompose(); selected = ''; stamp = ''; rendered = ''; renderedPerson='';editing = ''; stripStamp = ''; query = ''; roleFilter = 'active'; minorOpen = false; composing = false;
     }
     const revision = snapshot.peopleRevision;
     const nextStamp = revision != null ? `revision:${revision}:${sha256(snapshot.modules??[])}`
@@ -505,9 +632,39 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
     const allProfiles = groups.flatMap(g => g.profiles);
     target.innerHTML = allProfiles.filter(p => p.id !== select.value).sort((a, b) => b.name.length - a.name.length || a.name.localeCompare(b.name, 'zh-CN')).map(p => `<option value="${esc(p.id)}">${esc(p.name)}${p.bindings?.length ? ' · 已关联原书' : ''}</option>`).join('');
   });
+  root.addEventListener('toggle', event => {
+    if (event.target?.matches?.('[data-people-minor-drawer]')) {
+      minorOpen = Boolean(event.target.open);
+    }
+  }, true);
   root.addEventListener('click', event => {
     const button = event.target.closest('button');
     if (!button || button.disabled) return;
+    if (button.hasAttribute('data-people-role-filter')) {
+      const nextFilter = button.dataset.peopleRoleFilter || 'active';
+      if (roleFilter !== nextFilter) {
+        roleFilter = nextFilter;
+        stripStamp = '';
+        draw(true);
+      }
+      return;
+    }
+    if (button.hasAttribute('data-quick-role')) {
+      const group = groups.find(g => g.key === selected);
+      if (group && !group.ambiguous) {
+        const clickedRole = button.dataset.quickRole;
+        const nextRole = group.casting?.role === clickedRole ? 'unknown' : clickedRole;
+        applyOptimisticCasting(group, { role: nextRole });
+      }
+      return;
+    }
+    if (button.hasAttribute('data-quick-player')) {
+      const group = groups.find(g => g.key === selected);
+      if (group && !group.ambiguous) {
+        applyOptimisticCasting(group, { playerControlled: !group.casting?.playerControlled });
+      }
+      return;
+    }
     if(button.hasAttribute('data-people-compose-cancel')){closeCompose();return;}
     if(button.hasAttribute('data-people-compose-save')){
       if(!draft)return;const action={...draft},name=$('[data-people-compose-name]').value.trim(),field=$('[data-people-compose-field]').value.trim(),text=$('[data-people-compose-text]').value.trim();
@@ -553,7 +710,9 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
     if(button.hasAttribute('data-casting-save')){
       const box=button.closest('[data-people-casting]');
       const group=groups.find(g=>g.key===selected);
-      if(box&&group&&!group.ambiguous)void run(()=>app.setPersonCasting(group.name,{gender:box.querySelector('[data-casting-gender]').value,role:box.querySelector('[data-casting-role]').value,playerControlled:box.querySelector('[data-casting-player]').checked}),{name:'dynamic-persona',button});
+      if(box&&group&&!group.ambiguous){
+        applyOptimisticCasting(group,{gender:box.querySelector('[data-casting-gender]').value,role:box.querySelector('[data-casting-role]').value,playerControlled:box.querySelector('[data-casting-player]').checked});
+      }
       return;
     }
     if (button.hasAttribute('data-people-key')) {
