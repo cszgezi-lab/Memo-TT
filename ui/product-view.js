@@ -771,16 +771,16 @@ const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'
  $('[data-persona-discard-plan]')?.addEventListener('click',e=>void run(async()=>{const scope=JSON.stringify(readViewState(app).core?.scope),plan=readViewState(app).dynamicPersona?.manualPlan;if(!plan||!['running','paused','failed'].includes(plan.status))throw new Error('没有待清空的深雕队列');if(!await uiHost.confirm?.('清空 1对1 深雕队列？已完成角色的 YAML 档案保留。'))return;if(readViewState(app).dynamicPersona?.busy)await app.pauseDynamicPersonaManual();for(let i=0;i<100&&readViewState(app).dynamicPersona?.busy;i++)await new Promise(resolve=>setTimeout(resolve,100));checkPersonaBatchScope(scope);if(readViewState(app).dynamicPersona?.manualPlan?.id!==plan.id)throw new Error('人设计划已变化，请重新查看');if(readViewState(app).dynamicPersona?.busy)throw new Error('当前请求尚未退出，已暂停；稍后可直接放弃计划');await app.discardDynamicPersonaManual({planId:plan.id});},{name:'dynamic-persona',button:e.currentTarget}));
  $('[data-persona-resume-auto]')?.addEventListener('click',e=>run(()=>app.setFeature('persona',true),{name:'dynamic-persona',button:e.currentTarget}));
  $('[data-summary-persona-batches]')?.addEventListener('toggle',()=>paintSummaryModules(readViewState(app)));
- for(const detail of $('[data-summary-memory-batches],[data-summary-persona-batches]'))detail.addEventListener('toggle',()=>{if(detail.open)painting.flush();});
+ for(const detail of $$('[data-summary-memory-batches],[data-summary-persona-batches]'))detail.addEventListener('toggle',()=>{if(detail.open)painting.flush();});
  const checkPersonaBatchScope=scope=>{if(JSON.stringify(readViewState(app).core?.scope)!==scope)throw new Error('聊天已切换，请重新选择批次');};
  $('[data-persona-select-toggle]')?.addEventListener('click',()=>{
    personaSelecting=!personaSelecting;
-   if(personaSelecting)for(const row of $('[data-persona-compact][open]'))row.open=false;
+   if(personaSelecting)for(const row of $$('[data-persona-compact][open]'))row.open=false;
    else personaSelected.clear();
    refreshPersonaSelection(readViewState(app));
  });
  $('[data-persona-select-page]')?.addEventListener('click',()=>{
-   for(const row of $('[data-persona-compact]'))if(!row.hidden)personaSelected.add(row.dataset.personaCompact);
+   for(const row of $$('[data-persona-compact]'))if(!row.hidden)personaSelected.add(row.dataset.personaCompact);
    refreshPersonaSelection(readViewState(app));
  });
  $('[data-persona-clear-selection]')?.addEventListener('click',()=>{personaSelected.clear();refreshPersonaSelection(readViewState(app));});
@@ -794,7 +794,7 @@ const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'
    await app.discardDynamicPersonaManual();
    personaSelected.clear();personaBatchRenderStamp='';paintSummaryModules(readViewState(app));
  },{name:'dynamic-persona',button:e.currentTarget}));
- for(const btn of $('[data-persona-bulk]'))btn.addEventListener('click',()=>void run(async()=>{
+ for(const btn of $$('[data-persona-bulk]'))btn.addEventListener('click',()=>void run(async()=>{
    const keys=[...personaSelected],action=btn.dataset.personaBulk;
    if(!keys.length)throw new Error('请先选择批次');
    const scope=JSON.stringify(readViewState(app).core?.scope);
