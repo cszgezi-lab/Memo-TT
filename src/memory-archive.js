@@ -226,7 +226,7 @@ export async function exportMemoryArchive({session,store,cleanMessages=x=>x,chec
  const rawDocs=await collectArchiveDocuments(store,session.scope,check,vectorKeys),sourceRows=await historySnapshot(session,check);
  const sourceStore=documentStore(rawDocs),repo=new MemoryRepository({store:sourceStore,namespace:MEMORY}),view=await repo.readScope(session.scope);await check();
  const persona=(await optionalLegacyRead(sourceStore,{namespace:WORK,key:workKey(session.scope,'dynamic-persona')})).value;
- const personaChecks=(persona?.batches??[]).filter(b=>b.status==='saved').map(b=>({startIndex:b.startIndex,endIndex:b.endIndex,valid:b.sourceHash===sha256(cleanMessages(sourceRows.slice(b.startIndex,b.endIndex+1).map(({speaker,...m})=>m)))}));
+ const personaChecks=(persona?.batches??[]).filter(b=>b.status==='saved'&&typeof b.sourceHash==='string').map(b=>({startIndex:b.startIndex,endIndex:b.endIndex,valid:b.sourceHash===sha256(cleanMessages(sourceRows.slice(b.startIndex,b.endIndex+1).map(({speaker,...m})=>m)))}));
  for(const a of [{namespace:MEMORY,key:memoryPointer(session.scope)},...[...roots,...vectorKeys.flatMap(key=>[key,key+'-jobs-v1',key+'-rebuild-v1',key+'-response-jobs-v1'])].map(name=>({namespace:WORK,key:workKey(session.scope,name)}))]){const before=await optionalLegacyRead(sourceStore,a),after=await optionalLegacyRead(store,a);await check();if(stableStringify(before)!==stableStringify(after))throw fail('导出期间档案发生变化，请重新导出');}
  const docs=await pruneArchiveDocuments(rawDocs,session.scope,sourceRows,view,check);
  await new MemoryRepository({store:documentStore(docs),namespace:MEMORY}).readScope(session.scope);await check();
@@ -272,11 +272,21 @@ export async function importMemoryArchive({archive,session,global,previewHash,ch
   await repo.updateControls(archive.scope,{operations:discard,automation:{summaryHold:{reason:'archive_import',endIndex:plan.nextSummaryFloor-1}}},{check});
   await verifiedWrite(store,wp('summary-batches'),batches.map(b=>b.endIndex<=plan.summaryThrough&&b.status==='saved'?b:{...b,status:'deleted',archiveExcluded:true}));
   const persona=await read('dynamic-persona');if(persona){
-   const removed=(persona.batches??[]).filter(b=>b.status==='saved'&&b.endIndex>plan.personaThrough).sort((a,b)=>a.startIndex-b.startIndex);
-   let profiles=persona.profiles??[];if(removed.length){const prior=removed[0].versionId?await read(removed[0].versionId):null;if(!Array.isArray(prior?.profiles))throw fail('分叉点的人设恢复版本缺失，未启用分支');profiles=prior.profiles;}
-   const manual=(persona.profiles??[]).filter(p=>p.manual);
-   profiles=[...profiles.filter(p=>!manual.some(m=>m.id===p.id)&&(p.through==null||p.through<=plan.personaThrough)),...manual].map(p=>applyPersonaCasting(p,persona.castingOverrides));
-   await verifiedWrite(store,wp('dynamic-persona'),{...persona,profiles,batches:(persona.batches??[]).filter(b=>b.status==='saved'&&b.endIndex<=plan.personaThrough),manualPlan:null,batchRemoval:null,paused:true,historyCheck:null,refinement:{version:1,queue:[],last:{},status:'idle'},factualReview:{version:1,queue:[],last:{},status:'idle'}});
+   if(persona.engineVersion===2){
+    const keptBatches=(persona.batches??[]).filter(b=>b.status==='saved'&&b.endIndex<=plan.personaThrough);
+    const profiles=(persona.profiles??[]).filter(p=>p.manual||p.adoptedFromCanon||p.through==null||p.through<=plan.personaThrough).map(p=>applyPersonaCasting(p,persona.castingOverrides));
+    const nextProgress={};
+    for(const [k,v] of Object.entries(persona.characterProgress??{})){
+     if(v&&Number.isInteger(v.lastProcessedFloor)&&v.lastProcessedFloor<=plan.personaThrough)nextProgress[k]=v;
+    }
+    await verifiedWrite(store,wp('dynamic-persona'),{...persona,engineVersion:2,profiles,characterProgress:nextProgress,batches:keptBatches,manualPlan:null,paused:true});
+   }else{
+    const removed=(persona.batches??[]).filter(b=>b.status==='saved'&&b.endIndex>plan.personaThrough).sort((a,b)=>a.startIndex-b.startIndex);
+    let profiles=persona.profiles??[];if(removed.length){const prior=removed[0].versionId?await read(removed[0].versionId):null;if(!Array.isArray(prior?.profiles))throw fail('分叉点的人设恢复版本缺失，未启用分支');profiles=prior.profiles;}
+    const manual=(persona.profiles??[]).filter(p=>p.manual);
+    profiles=[...profiles.filter(p=>!manual.some(m=>m.id===p.id)&&(p.through==null||p.through<=plan.personaThrough)),...manual].map(p=>applyPersonaCasting(p,persona.castingOverrides));
+    await verifiedWrite(store,wp('dynamic-persona'),{...persona,profiles,batches:(persona.batches??[]).filter(b=>b.status==='saved'&&b.endIndex<=plan.personaThrough),manualPlan:null,batchRemoval:null,paused:true,historyCheck:null,refinement:{version:1,queue:[],last:{},status:'idle'},factualReview:{version:1,queue:[],last:{},status:'idle'}});
+   }
   }
   await verifiedWrite(store,wp('auto-progress'),{startFloor:plan.nextSummaryFloor,originFloor:Math.min((await read('auto-progress'))?.originFloor??1,plan.nextSummaryFloor)});
   await verifiedWrite(store,wp('ui'),{...(await read('ui')??{}),savedThrough:plan.nextSummaryFloor-1});

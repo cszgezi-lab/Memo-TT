@@ -20,7 +20,7 @@ import { createMemoHostAdapter } from './memo-host-adapter.js';
 import { HostAdapter } from './host-adapter.js';
 
 import {createDynamicPersona} from './dynamic-persona.js';
-import {createPersonaWorldbook} from './dynamic-persona-worldbook.js';
+import {createPersonaWorldbook} from './persona2-worldbook.js';
 
 import { createProductShellController } from './product-shell-controller.js';
 
@@ -39,7 +39,7 @@ import { createGlobalSettings } from './product-global-settings.js';
 import { savedBatchOperation } from './product-batches.js';
 
 import { createModuleController } from './product-module-controller.js';
-import { moduleRules, checkModuleBundle } from './product-custom-modules.js';
+import { moduleRules, checkModuleBundle, mvuContext } from './product-custom-modules.js';
 
 import { createCredentialStore } from './product-credentials.js';
 import { createRuntimeLog } from './product-runtime-log.js';
@@ -296,8 +296,8 @@ export function createProductApplication({ host = globalThis, adapter = null, co
   const stopErrorBoundary=installDiagnosticBoundary(host,(error,options)=>void reportError(error,options));
   
   const modules=createModuleController({host,core,state,load:loadApiSettings,getGlobal:()=>globalWorkspace,getChat:()=>workspace,check:assertCurrent,notify,refresh,changed:()=>recallChanged({vectors:true})});
-  const personaWorldbook=createPersonaWorldbook({host,check:assertCurrent,context:()=>({scope:boundScope,epoch}),stageMode:()=>core.settings.dynamicPersonaMvuMode});
-  const dynamicPersona=createDynamicPersona({settings:resolvedPersonaSettings,getWorkspace:()=>workspace,readRange:options=>core.readIndependentRange(options),historyTail:settledHistoryTail,historyState:localPersonaHistoryState,worldbook:personaWorldbook,client:()=>client('dynamicPersona'),reviewClient:()=>client('personaReview'),dictionary:()=>activeDictionary(),records:()=>state.records,log:logged,diagnostic:event=>runtimeLog.record(event),canRun:()=>!retrospectiveOperation&&!personaLaunch&&enabled&&!opening&&!followPending&&!following&&!state.stale&&!foregroundBusy()&&apiConnectionReady('dynamicPersona')&&host.document?.visibilityState!=='hidden',notify:value=>{state.dynamicPersona=value;notify();}});
+  const personaWorldbook=createPersonaWorldbook({host,check:assertCurrent,context:()=>({scope:boundScope,epoch})});
+  const dynamicPersona=createDynamicPersona({settings:resolvedPersonaSettings,getWorkspace:()=>workspace,readRange:options=>core.readIndependentRange(options),historyTail:settledHistoryTail,historyState:localPersonaHistoryState,worldbook:personaWorldbook,client:()=>client('dynamicPersona'),dictionary:()=>activeDictionary(),cards:()=>state.cards,starredFloors:()=>state.starredFloors,playerName:()=>{try{const n=mvuContext(host)?.name1;return typeof n==='string'&&n.length<=160?n.trim():'';}catch{return '';}},log:logged,diagnostic:event=>runtimeLog.record(event),canRun:()=>!retrospectiveOperation&&!personaLaunch&&enabled&&!opening&&!followPending&&!following&&!state.stale&&!foregroundBusy()&&apiConnectionReady('dynamicPersona')&&host.document?.visibilityState!=='hidden',notify:value=>{state.dynamicPersona=value;notify();}});
   const resumeAutomaticTasks=()=>{if(host.document?.visibilityState==='hidden')return;queueAutomaticSummary();dynamicPersona.wake();};
   host.document?.addEventListener?.('visibilitychange',resumeAutomaticTasks);host.addEventListener?.('online',resumeAutomaticTasks);
 

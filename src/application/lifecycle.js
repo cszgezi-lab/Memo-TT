@@ -336,13 +336,13 @@ async function open({enable = true, expectedRef, passive=false,rebind=false} = {
         const sceneQuery=recallQuery.source!=='request_user'?[sourceScene.filter(m=>m.role==='assistant').at(-1)?.text??'',recallQuery.intent].join('\n'):undefined;
         preparation.mark('sourceMs');
         let personaInjection;
-        if(!appScope.injectedPayloads.has(payload))try{personaInjection=await appScope.dynamicPersona.inject(payload,{enabled: appScope.enabled,sceneQuery});}catch(error){void appScope.reportError(error,{task:'persona',stage:'prepare'});}
+        if(!appScope.injectedPayloads.has(payload))try{personaInjection=await appScope.dynamicPersona.inject(payload,{enabled: appScope.enabled,sceneQuery,playerSpeaker:recallQuery.playerSpeaker});}catch(error){void appScope.reportError(error,{task:'persona',stage:'prepare'});}
         preparation.mark('personaMs');
         if(requestEpoch!==appScope.epoch){await appScope.personaWorldbook.finalize(payload,[]);return;}
         await appScope.inject(payload,{dossierPeople:personaInjection?.people??[],dossierProfiles:personaInjection?.profiles??[],personaInjection,preparation,recallQuery,sceneMessages:sourceMessages,rewriting:Boolean(rewrite)});
         }finally{preparation.finish();appScope.injecting--;appScope.providerScheduler.setForeground?.(appScope.foregroundBusy());if(!appScope.foregroundBusy()){wakeChatFollower();appScope.queueAutomaticSummary();appScope.dynamicPersona.wake();}}
       }));
-      try{appScope.bindings.push(appScope.hostAdapter.subscribe('WORLDINFO_ENTRIES_LOADED',async payload=>{if(!appScope.enabled)return;try{const enabled=appScope.core.settings.dynamicPersonaEnabled;if(enabled)await appScope.dynamicPersona.ensureSources();await appScope.personaWorldbook.applyLoaded(payload,enabled&&appScope.core.settings.dynamicPersonaEnabled?appScope.dynamicPersona.profiles():[]);}catch(error){void appScope.reportError(error,{task:'persona',stage:'prepare'});}}));}catch{/* Optional capability must not disable automatic summary. */}
+      try{appScope.bindings.push(appScope.hostAdapter.subscribe('WORLDINFO_ENTRIES_LOADED',async payload=>{if(!appScope.enabled)return;try{const enabled=appScope.core.settings.dynamicPersonaEnabled;if(enabled)await appScope.dynamicPersona.ensureSources();await appScope.personaWorldbook.applyLoaded(payload,enabled&&appScope.core.settings.dynamicPersonaEnabled?appScope.dynamicPersona.profiles():[],{shieldEnabled:appScope.core.settings.dynamicPersonaShieldStatic!==false,unshieldedAddrs:new Set(appScope.state.dynamicPersona?.unshieldedAddrs??[])});}catch(error){void appScope.reportError(error,{task:'persona',stage:'prepare'});}}));}catch{/* Optional capability must not disable automatic summary. */}
       // TT awaits event listeners. Never attach the model's lifetime to the
       // reply-render/save event; coalesce notifications into one background job.
       appScope.bindings.push(appScope.hostAdapter.subscribe('MESSAGE_RECEIVED',messageId=>{void Promise.resolve().then(appScope.syncModulesQuietly);appScope.queueAutomaticSummary(messageId);appScope.dynamicPersona.wake();}));

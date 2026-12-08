@@ -335,17 +335,14 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
   if (!group) return '<p class="memo-person-empty">还没有人物。整理一段聊天后会自动出现，也可以直接新建一个角色。</p>';
   const profileId = group.profiles[0]?.id ?? '';
   const profile=group.profiles[0];
-  const personaUnapplied=Boolean(profile?.composition?.pendingRevision||profile?.composition?.pendingOnly||profile?.composition?.pendingEdits?.length||profile?.composition?.changeCheck?.issues?.length);
-  const reviewRows=(profile?.reviewSuggestions??[]).map(s=>`<div class="memo-card"><div class="memo-packet">${esc(profile.composition?.parts?.find(p=>p.key===s.key)?.text??'片段已变化')}</div><p>${esc(s.reason)}</p><p class="memo-help">第${esc(s.evidence.floor)}楼依据：${esc(s.evidence.quote)}</p><button type="button" data-persona-history="${esc(s.key)}" data-profile="${esc(profile.id)}" data-history-value="true">确认移入历史（不删除）</button></div>`).join('');
-  const archived=(profile?.composition?.parts??[]).filter(p=>p.status==='historical').map(p=>`<div class="memo-card"><div class="memo-packet">${esc(p.text)}</div><button type="button" data-persona-history="${esc(p.key)}" data-profile="${esc(profile.id)}" data-history-value="false">恢复当前设定</button></div>`).join('');
   const casting=personaCasting(group.casting??group.profiles[0]?.casting);
   const emphasis=group.userDirectives??profile?.userDirectives??[];
-  const emphasisHTML=!group.ambiguous?`<section data-people-emphasis="${esc(profileId)}" data-emphasis-name="${esc(group.name)}"><p class="memo-help">单独保存，不会被自动总结改掉。动态人设开启时，提到此人物就会注入。一行一句，删掉某一行就是删除这条。</p><label>强调内容<textarea rows="4" data-emphasis-lines>${esc(emphasis.join('\n'))}</textarea></label><label>或者用大白话告诉模型要记住、修改或删掉什么<textarea rows="3" data-emphasis-ask placeholder="例如：对某个人现在按你写的方式相处。已有的句子会保留，除非你说明要改或删。"></textarea></label><div class="memo-actions"><button type="button" data-emphasis-draft>让模型整理</button><button type="button" data-emphasis-save>保存强调</button></div><p class="memo-help">「让模型整理」会用人设接口调用一次模型，结果只填进上面的框，保存后才生效。</p></section>`:'';
+  const emphasisHTML=!group.ambiguous?`<section data-people-emphasis="${esc(profileId)}" data-emphasis-name="${esc(group.name)}"><p class="memo-help">单独保存，不会被自动总结改掉。动态人设开启且此角色本轮在场时，将以最高优先级注入。一行一句，删掉某一行就是删除这条。</p><label>强调内容<textarea rows="4" data-emphasis-lines>${esc(emphasis.join('\n'))}</textarea></label><div class="memo-actions"><button type="button" data-emphasis-save>保存强调</button></div></section>`:'';
   const options=(values,current)=>Object.entries(values).map(([value,label])=>`<option value="${value}"${value===current?' selected':''}>${label}</option>`).join('');
   const profileRows = group.profiles.slice(0, 2).map(p => personFieldRow({
-    label: p.locked ? '整份档案 · 已锁定' : `整份档案 · ${Number.isInteger(p.through) ? `依据至 #${p.through}` : '已保存'}`,
-    value: p.text, source: `${sourceText(p)}${[...new Map((p.bindings ?? []).map(b => [JSON.stringify([b.book, b.uid]), b])).values()].slice(0, 4).map(b => `${b.book} · ${b.originalName ?? b.name}（原书只读）`).join(' · ')}`, category: 'dynamic-persona', id: p.id, clamp: 3,
-  })).join('') || `<p class="memo-help">还没有动态人设档案。${openButton(group, 'dynamic-persona', '补建档案', profileId)}</p>`;
+    label: `${p.tier ?? 'T2'} YAML · ${p.locked ? '全档已锁' : p.lockGlobal ? '底色已锁' : p.adoptedFromCanon ? '原书直采' : Number.isInteger(p.through) ? `演进至 #${p.through}` : '已保存'}`,
+    value: p.text, source: `${sourceText(p)}${[...new Map((p.bindings ?? []).map(b => [JSON.stringify([b.book, b.uid]), b])).values()].slice(0, 4).map(b => `${b.book} · ${b.title ?? b.originalName ?? b.name ?? ''}（原书只读）`).join(' · ')}`, category: 'dynamic-persona', id: p.id, clamp: 3,
+  })).join('') || `<p class="memo-help">还没有动态人设 YAML 档案，可点击下方「立即深雕此角色」1对1 生成。</p>`;
   const factRow=(record,label)=>personFieldRow({
     label, value: typeof factValue(record)==='number'&&cashUnit(record)
       ? `${factValue(record)}${cashUnit(record)}` : recordDescription(record).replace(/^[^：]*：/, ''),
@@ -391,7 +388,14 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
   const castingHTML = !group.ambiguous ? `<details data-people-casting="${esc(profileId||group.name)}"><summary><span class="memo-casting-badge memo-casting-${casting.role}">${esc(personaCastingLabel(casting,{showWeight:true}))}</span> · 调整性别与定位</summary><div class="memo-grid"><label>性别<select data-casting-gender>${options(PERSONA_GENDERS,casting.gender)}</select></label><label>剧情定位<select data-casting-role>${options(roleSelectOptions,casting.manual?.role?casting.role:'unknown')}</select></label></div><label><input type="checkbox" data-casting-player${casting.playerControlled?' checked':''}>由玩家扮演</label><p class="memo-help">当前记忆与召回权重 ${characterMemoryWeight(casting)}（人设材料权重 ${personaAttentionWeight(casting)}）：主角5、主要角色4、配角3、客串2、龙套1。未手动锁定时随每批总结自动分析演进；手动保存后永久以你的设定为准。</p><button type="button" data-casting-save>保存定位</button></details>` : '';
   const avatarHTML = `<div class="memo-person-photo-controls"><input type="file" data-people-avatar-file accept="image/png,image/jpeg,image/webp" hidden${group.ambiguous ? ' disabled' : ''}><button type="button" data-people-avatar-upload${group.ambiguous ? ' disabled' : ''}>${avatar ? '更换头像' : '上传头像'}</button>${avatar ? '<button type="button" data-people-avatar-remove>移除头像</button>' : ''}<p class="memo-help">头像仅保存在本设备，不发送给模型。未上传时显示名字首字。</p></div>`;
   const basic = `<label>姓名<input data-people-name maxlength="120" value="${esc(group.name)}"${group.ambiguous?' disabled':''}></label><button type="button" data-people-save-name${group.ambiguous?' disabled':''}>保存姓名</button>${avatarHTML}${group.aliases.length ? `<p class="memo-help">别称：${esc(group.aliases.join('、'))}</p>` : ''}${castingHTML}`;
-  const persona = `<div class="memo-persona-block" data-people-persona-block>${profile?.composition?.changeCheck ? `<p class="memo-help" data-persona-change-check>${esc(personaUnapplied ? '保留原有可用内容；未应用的历史改动可在档案来源中展开查看。正常更新会自动保存，无需逐条批准。' : '人设已自动更新并保存'+(profile.composition.changeCheck.status==='uncertain'?'；部分解释仍有不确定性。':'。'))}</p>` : ''}${fieldGroup('动态人设', group.profiles.length, profileRows, '还没有动态人设档案。', { category: 'dynamic-persona' })}${fieldGroup('人设变化', group.personaChanges?.length ?? 0, personRows(group.personaChanges ?? [], 'personaChanges'), '还没有人设变化。', { category: 'personaChanges', add: 'persona' })}${reviewRows||archived ? `<details class="memo-card"><summary>人设整理建议与历史</summary>${reviewRows}${archived ? `<details><summary>已移入历史</summary>${archived}</details>` : ''}</details>` : ''}<div class="memo-actions">${openButton(group, 'dynamic-persona', '全部档案', profileId)}</div></div>`;
+  const targetAttitudes = Array.isArray(profile?.yaml?.target_attitudes) ? profile.yaml.target_attitudes : [];
+  const targetChipsHTML = targetAttitudes.length
+    ? `<div class="memo-p2-targets"><span class="memo-help">独立分对象态度切片（仅在对方在场时注入，防串戏）：</span><div class="memo-p2-badges">${targetAttitudes.map(t => `<span class="memo-p2-target-chip">${esc(t.target)}</span>`).join('')}</div></div>`
+    : '';
+  const personaActions = !group.ambiguous
+    ? `<button type="button" class="memo-primary" data-persona-sculpt="${esc(group.name)}">立即深雕此角色</button>${profileId ? `<button type="button" data-persona-lock-global="${esc(profileId)}" data-lock-next="${profile?.lockGlobal ? 'false' : 'true'}">${profile?.lockGlobal ? '解锁全局底色' : '锁定全局底色'}</button>` : ''}`
+    : '';
+  const persona = `<div class="memo-persona-block" data-people-persona-block>${fieldGroup('动态人设 YAML', group.profiles.length, profileRows, '还没有动态人设档案。', { category: 'dynamic-persona' })}${targetChipsHTML}${fieldGroup('人设变化', group.personaChanges?.length ?? 0, personRows(group.personaChanges ?? [], 'personaChanges'), '还没有人设变化。', { category: 'personaChanges', add: 'persona' })}<div class="memo-actions">${personaActions}${openButton(group, 'dynamic-persona', '全部档案', profileId)}</div></div>`;
   const relations = `${fieldGroup('关系', relationThreads.length, relationshipRows, '还没有关系记录。', { category: 'relationshipChanges', add: 'relationship' })}${fieldGroup('约定', currentCommitments.length, commitmentRows, '还没有约定。', { category: 'commitmentChanges', add: 'commitment' })}`;
   const experiences = newestFirst(consolidateEvolvingEvents((group.records ?? []).filter(r => r.category === 'events')));
   const awareness = newestFirst((group.records ?? []).filter(r => r.category === 'awarenessChanges'));
@@ -739,12 +743,20 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
       }, { name: 'save-person-avatar', button });
       return;
     }
-    if(button.hasAttribute('data-persona-history')){void run(()=>app.setDynamicPersonaPartHistorical(button.dataset.profile,button.dataset.personaHistory,button.dataset.historyValue==='true'),{name:'dynamic-persona',button});return;}
-    if(button.hasAttribute('data-emphasis-save')||button.hasAttribute('data-emphasis-draft')){
+    if(button.hasAttribute('data-persona-sculpt')){
+      const targetName=button.dataset.personaSculpt;
+      if(targetName)void run(()=>app.sculptDynamicPersona(targetName,{force:true}),{name:'dynamic-persona',button});
+      return;
+    }
+    if(button.hasAttribute('data-persona-lock-global')){
+      const id=button.dataset.personaLockGlobal,next=button.dataset.lockNext==='true';
+      if(id)void run(()=>app.toggleDynamicPersonaGlobalLock(id,next),{name:'dynamic-persona',button});
+      return;
+    }
+    if(button.hasAttribute('data-emphasis-save')){
       const box=button.closest('[data-people-emphasis]');if(!box)return;
       const name=box.dataset.emphasisName,lines=box.querySelector('[data-emphasis-lines]');
-      if(button.hasAttribute('data-emphasis-save'))void run(()=>app.setPersonDirectives(name,lines.value.split(/\n/u)),{name:'dynamic-persona',button});
-      else void run(async()=>{const result=await app.draftPersonDirectives(name,box.querySelector('[data-emphasis-ask]').value);lines.value=result.directives.join('\n');},{name:'dynamic-persona',button});
+      void run(()=>app.setPersonDirectives(name,lines.value.split(/\n/u)),{name:'dynamic-persona',button});
       return;
     }
     if(button.hasAttribute('data-casting-save')){

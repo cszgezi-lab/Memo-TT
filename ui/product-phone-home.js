@@ -54,8 +54,6 @@ function coverageText(progress, empty, prefix) {
 }
 function candidatePlan(persona) {
   if (unfinished(persona.manualPlan)) return { plan: persona.manualPlan, kind: 'rebuild' };
-  const review = persona.refinement?.manualPlan;
-  if (unfinished(review) || review?.status === 'ready') return { plan: review, kind: 'refinement' };
   return null;
 }
 function candidateProjection(persona) {
@@ -68,7 +66,7 @@ function candidateProjection(persona) {
     progress: countProgress(saved.length, items.length),
     failures: items.filter(isFailure).length,
     current: items.find(row => row.status === 'running') ?? items.find(row => row.status !== 'saved'),
-    text: (candidate.kind === 'refinement' ? '精修候选' : '重建候选') + ' ' + saved.length + '/' + items.length + ' 批已生成 · 尚未应用',
+    text: '1对1 深雕队列 ' + saved.length + '/' + items.length + ' 位角色已完成',
   };
 }
 function automaticMemoryText(settings, monitor) {
@@ -136,11 +134,12 @@ export function paintPhoneHome(panel, s = {}) {
   const nextSize = nextMemory.nextEnd - nextMemory.nextStart + 1;
   const accumulated = Math.max(0, Math.min(nextSize, nextMemory.eligibleEnd - nextMemory.nextStart + 1));
   const remaining = Math.max(0, nextMemory.nextEnd + nextMemory.keepRecent - nextMemory.lastIndex);
-  const personaRange = range(candidate?.current) || range(candidate?.plan) || (personaBusy ? range({ startIndex: persona.plan?.nextStart, endIndex: persona.plan?.nextEnd }) : '');
+  const personaProfilesCount = currentPersonaProfiles(persona.profiles ?? []).length;
+  const personaRange = (candidate?.current?.name ? candidate.current.name + (range(candidate.current) ? ' · ' + range(candidate.current) : '') : '') || range(candidate?.current) || range(candidate?.plan) || (personaBusy ? range({ startIndex: persona.plan?.nextStart, endIndex: persona.plan?.nextEnd }) : '');
   const memoryProgress = memoryTask ? countProgress(memoryTask.completedBatches, memoryTask.totalBatches) : null;
   const personaProgress = candidate?.progress ?? null;
   const memoryState = memoryBusy ? '运行中' : memoryFailures ? memoryFailures + ' 批未完成' : memoryRows.some(isPending) ? '有待处理批次' : '当前空闲';
-  const personaState = personaBusy ? '运行中' : personaFailures ? personaFailures + ' 批未完成' : candidate ? candidate.saved.length ? '候选尚未应用' : candidate.plan.status === 'paused' ? '计划已暂停' : '计划未完成' : persona.paused ? '已暂停' : '当前空闲';
+  const personaState = personaBusy ? '运行中' : personaFailures ? personaFailures + ' 项未完成' : candidate ? candidate.plan.status === 'paused' ? '队列已暂停' : '深雕队列待继续' : persona.paused ? '已暂停' : '当前空闲';
 
   write('[data-home-chat-state]', s.chatReady ? '当前聊天 · 已连接' : '打开聊天后查看当前工作台。');
   const workflows = [
@@ -156,8 +155,8 @@ export function paintPhoneHome(panel, s = {}) {
       kind: 'persona', state: personaState, busy: personaBusy, failures: personaFailures, progress: personaProgress,
       range: personaRange || '尚无当前批次',
       phase: candidate ? candidate.text : personaBusy ? phaseLabels[personaTask?.phase] ?? '正在更新档案' : personaFailures ? '原档案保留，可查看未完成批次' : '等待下一批任务',
-      coverage: coverageText(formal, '尚无已应用人物批次', '已应用'),
-      note: candidate?.saved.length ? '本次候选尚未应用，当前继续使用正式档案。' : personaBusy ? '正常更新完成后自动保存；正式档案与候选分别显示。' : '',
+      coverage: personaProfilesCount ? `已有 ${personaProfilesCount} 份角色 YAML 档案` + (formal.ranges.length ? ' · ' + coverageText(formal, '', '演进至') : '') : coverageText(formal, '尚无角色 YAML 档案', '已演进'),
+      note: candidate ? '已完成的角色 YAML 实时生效，未完成角色可继续。' : personaBusy ? '单角色 1对1 深雕完成后自动保存。' : '',
       automatic: !settings.dynamicPersonaEnabled ? '自动人设未开启' : persona.paused ? '自动接续已暂停' : '自动人设已开启',
       progressLabel: candidate ? '本次候选生成进度' : '本次生成进度',
     },

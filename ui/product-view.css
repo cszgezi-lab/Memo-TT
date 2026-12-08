@@ -1455,6 +1455,20 @@
 #memo-product-shell .memo-dir-edit-box{display:flex;flex-direction:column;gap:6px;margin-top:4px}
 #memo-product-shell .memo-dir-edit-box input{width:100%;min-height:34px;font-size:13px}
 
+/* ===== Persona 2.0 Badges, Character Picker & Static-Shield Audit ===== */
+#memo-product-shell .memo-p2-badges{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#memo-product-shell .memo-p2-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;font-size:11px;line-height:1.45;border:1px solid #a6854a55;background:#352530;color:#dfd0b4}
+#memo-product-shell .memo-p2-badge.is-locked{border-color:#d9a97899;background:#4c3040;color:#f5dfb8}
+#memo-product-shell .memo-p2-char-picker{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+#memo-product-shell .memo-p2-char-chip{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;border:1px solid #a6854a44;background:#271e26;color:#d6c09c;font-size:12px;cursor:pointer}
+#memo-product-shell .memo-p2-char-chip input{margin:0;min-height:0;width:auto}
+#memo-product-shell .memo-p2-audit-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid #a6854a24;font-size:12.5px}
+#memo-product-shell .memo-p2-audit-row small{color:#a99271;display:block;font-size:11.5px}
+#memo-product-shell .memo-p2-audit-toggle{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px;color:#d7c19e;cursor:pointer}
+#memo-product-shell .memo-p2-audit-toggle input{margin:0;min-height:0;width:auto}
+#memo-product-shell .memo-p2-targets{margin:10px 0 4px;display:flex;flex-direction:column;gap:6px}
+#memo-product-shell .memo-p2-target-chip{display:inline-flex;align-items:center;padding:2px 9px;border-radius:999px;font-size:11.5px;border:1px solid #84bfb566;background:#263536;color:#cde9e4}
+
 @media(max-width:460px){
   #memo-product-shell .memo-api-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
   #memo-product-shell .memo-focus-grid{grid-template-columns:1fr}
