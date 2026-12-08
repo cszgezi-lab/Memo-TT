@@ -1034,17 +1034,19 @@ export function createDynamicPersona({
         const already = resultByKey.get(foldName(name));
         return !(skipCompletedInBatch && already && ['saved', 'unchanged', 'skipped'].includes(already.status));
       });
-      // Adaptive pack size: full-bootstrap / canon-analysis-creation characters use 3/call to prevent
+      // Adaptive pack size: full-bootstrap / first-time canon_analysis creation uses 3/call to prevent
       // max_tokens truncation; lightweight sparse-patch evolution characters pack up to 5/call!
+      const roleMapForPack = roleMapNow();
+      const adoptableByKey = new Map(
+        (worldbook.extractAdoptableCanonCards?.(wb) ?? []).map(a => [a.ownerKey, a])
+      );
       const isHeavyChar = name => {
         const k = foldName(name);
         const existing = data.profiles.find(p => !p.deleted && foldName(p.name) === k);
-        if (!existing?.yaml) {
-          const canonItem = (worldbook.extractAdoptableCanonCards?.(wb) ?? []).find(a => a.ownerKey === k);
-          if (!canonItem) return true; // full bootstrap from scratch
-          return !canonItem.yaml?.canon_analysis;
-        }
-        return false;
+        const tier = roleTierForWeight(roleMapForPack.get(k)?.weight ?? 3);
+        const yamlBase = existing?.yaml ?? adoptableByKey.get(k)?.yaml ?? null;
+        if (!yamlBase) return true; // full bootstrap from scratch
+        return tier !== 'T3' && !(yamlBase.canon_analysis && Object.keys(yamlBase.canon_analysis).length > 0);
       };
       const packs = [];
       let curPack = [];
@@ -1350,11 +1352,25 @@ export function createDynamicPersona({
           const finishReason = reply?.choices?.[0]?.finish_reason;
           const isTruncated = finishReason === 'length' || finishReason === 'max_tokens';
           let parsedList = parsePersona2BatchYaml(rawText);
-          if (!parsedList || !parsedList.length) throw personaValidationError('invalid_yaml', { character: packLabel });
-          // If the provider truncated the tail mid-character, salvage all complete preceding characters
-          // and drop only the incomplete tail entry so retrying the batch only re-runs the missing tail!
-          if (isTruncated && parsedList.length > 1) {
+          if (!parsedList || !parsedList.length) {
+            if (isTruncated) {
+              throw Object.assign(
+                new Error('模型输出达上限在首位角色处即被截断，未写入半截内容；可调高动态人设回复上限或重试本批'),
+                { code: 'MODEL_OUTPUT_TRUNCATED', details: { finishReason, truncated: true, modelRole: 'dynamicPersona' } },
+              );
+            }
+            throw personaValidationError('invalid_yaml', { character: packLabel });
+          }
+          // If the provider truncated the tail mid-character, ALWAYS drop the incomplete tail entry
+          // (never commit a half-truncated YAML!) and salvage only complete preceding entries.
+          if (isTruncated) {
             parsedList = parsedList.slice(0, -1);
+            if (!parsedList.length) {
+              throw Object.assign(
+                new Error('模型输出达上限在首位角色处即被截断，未写入半截内容；可调高动态人设回复上限或重试本批'),
+                { code: 'MODEL_OUTPUT_TRUNCATED', details: { finishReason, truncated: true, modelRole: 'dynamicPersona' } },
+              );
+            }
           }
 
           const parsedByKey = new Map();
@@ -1435,10 +1451,17 @@ export function createDynamicPersona({
             if (!renderedText.trim()) continue;
 
             const id = item.base?.id ?? sha256(['persona2', item.canonKey]).slice(0, 24);
+            const liveCurrent = data.profiles.find(p => p.id === id && !p.deleted);
+            if (item.existing && liveCurrent && liveCurrent.updatedAt !== item.existing.updatedAt) {
+              resultByKey.set(item.canonKey, { name: item.name, status: 'skipped', tier: item.tier, message: '生成期间已手动修改，保留你的修改' });
+              continue;
+            }
             const versionId = makeId('persona-v2-snap');
             const previousVersionId = item.existing?.versionId ?? null;
             await transact(async () => {
               check(bound);
+              const curNow = data.profiles.find(p => p.id === id && !p.deleted);
+              if (item.existing && curNow && curNow.updatedAt !== item.existing.updatedAt) return;
               await bound.write(versionId, { kind: 'persona2-snapshot', profiles: item.existing ? [clone(item.existing)] : [], character: item.name, at: now() });
               check(bound);
               const nextProfile = applyPersonaCasting({
@@ -1455,7 +1478,7 @@ export function createDynamicPersona({
                 lockBackground: item.base?.lockBackground ?? Boolean(item.bindings.length),
                 lockGlobal: item.base?.lockGlobal ?? false,
                 locked: false,
-                manual: false,
+                manual: Boolean(item.base?.manual),
                 deleted: false,
                 through: finalThrough,
                 versionId,

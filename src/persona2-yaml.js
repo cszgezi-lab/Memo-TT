@@ -25,6 +25,11 @@ function stripWrappers(raw) {
   else {
     const inner = /```(?:ya?ml)?\s*\r?\n([\s\S]*?)\r?\n```/iu.exec(text);
     if (inner) text = inner[1].trim();
+    else {
+      // Handle unclosed truncated fence (e.g. finish_reason=length cut off before closing ```)
+      const unclosed = /```(?:ya?ml)?\s*\r?\n([\s\S]*)$/iu.exec(text);
+      if (unclosed) text = unclosed[1].trim();
+    }
   }
   text = text.replace(/^(?:\s*<!--[\s\S]*?-->\s*)+/u, '').trim();
   return text;
@@ -126,7 +131,7 @@ function parseScalarValue(rest) {
  * Indentation-aware general-purpose tolerant YAML parser preserving arbitrary nested maps,
  * lists of objects/scalars, and folded (`>`) / literal (`|`) block scalars.
  */
-export function parseLooseYamlDocument(rawText) {
+export function parseLooseYamlDocument(rawText, { allowRootArray = false } = {}) {
   const cleaned = stripWrappers(rawText);
   if (!cleaned) return null;
   const rawLines = cleaned.split('\n');
@@ -329,6 +334,7 @@ export function parseLooseYamlDocument(rawText) {
   }
 
   const root = parseNode(0);
+  if (allowRootArray && Array.isArray(root)) return root;
   return root && typeof root === 'object' && !Array.isArray(root) ? root : null;
 }
 
@@ -577,9 +583,9 @@ function parsePersona2YamlUncached(rawText) {
  * Also tolerates map-keyed `characters: { 角色A: { ... } }` or single-character fallback.
  */
 export function parsePersona2BatchYaml(rawText) {
-  const doc = parseLooseYamlDocument(rawText);
+  const doc = parseLooseYamlDocument(rawText, { allowRootArray: true });
   if (!doc) return null;
-  const rawList = doc.characters ?? doc.角色 ?? doc.人物 ?? null;
+  const rawList = Array.isArray(doc) ? doc : (doc.characters ?? doc.角色 ?? doc.人物 ?? null);
   const results = [];
 
   if (Array.isArray(rawList)) {

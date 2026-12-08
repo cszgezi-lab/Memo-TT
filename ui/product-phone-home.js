@@ -164,7 +164,7 @@ export function paintPhoneHome(panel, s = {}) {
       range: personaRange || '尚无当前批次',
       phase: candidate ? candidate.text : personaBusy ? phaseLabels[personaTask?.phase] ?? '正在更新档案' : personaFailures ? '原档案保留，可查看未完成批次' : '等待下一批任务',
       coverage: personaProfilesCount ? `已有 ${personaProfilesCount} 份角色 YAML 档案` + (formal.ranges.length ? ' · ' + coverageText(formal, '', '演进至') : '') : coverageText(formal, '尚无角色 YAML 档案', '已演进'),
-      note: candidate ? '前批演进结果会自动传给后批，已完成角色实时生效。' : personaBusy ? '按楼层批次顺序深雕，单批内 1对1 更新活跃常驻角色。' : '',
+      note: candidate ? '前批演进结果会自动传给后批，已完成角色实时生效。' : personaBusy ? '按楼层批次打包增量更新活跃常驻角色。' : '',
       automatic: !settings.dynamicPersonaEnabled ? '自动人设未开启' : persona.paused ? '自动接续已暂停' : '自动人设已开启',
       progressLabel: candidate ? '本次批次进度' : '本次生成进度',
     },

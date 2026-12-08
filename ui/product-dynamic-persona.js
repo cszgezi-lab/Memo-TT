@@ -16,7 +16,7 @@ export function personaSourceDetails(p, guide, sources) {
     ? (isPristineCanonProfile(p) ? '原书标准 YAML，尚未演进：原条目原样生效，不替换不重复注入' : '原书 YAML 已随剧情演进：纯静态原条目在内存中替换，含脚本的条目以补充覆盖')
     : p.manual
       ? '手动编写 / 编辑的 YAML 档案'
-      : '1对1 剧情深雕演进 YAML 档案';
+      : '剧情演进 YAML 档案';
   return `<details data-persona-sources><summary>来源与接管状态 · ${bindings.length} 个原书静态条目</summary><p>${esc(originLabel)}</p>${bindings.map(s => `<p>${esc(s.book)} · ${esc(s.title)}（原书只读）</p>`).join('')}${hint}${gateHTML}</details>`;
 }
 
@@ -24,7 +24,7 @@ export function dynamicPersonaProgressText(d) {
   if (!d.plan) return '独立进度尚未读取';
   const p = d.plan;
   const activeCount = currentPersonaProfiles(d.profiles ?? []).length;
-  return `已有 ${activeCount} 份 YAML 档案 · 起点第 ${p.startFloor} 楼 · 巡检周期 ${p.every} 楼 · 最新 ${d.lastIndex ?? '未读取'} 楼 · 保留 ${p.keepRecent} 楼。仅对常驻主配角按单角色对手戏水位线 1对1 深雕。`;
+  return `已有 ${activeCount} 份 YAML 档案 · 起点第 ${p.startFloor} 楼 · 巡检周期 ${p.every} 楼 · 最新 ${d.lastIndex ?? '未读取'} 楼 · 保留 ${p.keepRecent} 楼。按楼层分批打包增量更新活跃常驻角色。`;
 }
 
 export function dynamicPersonaFailureText(d) {
@@ -43,8 +43,8 @@ export function dynamicPersonaHTML() {
 <div class="memo-top"><h3>动态人设 2.0 · YAML 声口演进</h3></div>
 <p data-persona-status role="status"></p>
 <details data-persona-failure hidden><summary>本次失败详情（不依赖日志导出）</summary><p data-persona-failure-text class="memo-help"></p></details>
-<details class="memo-card memo-option-group" data-persona-controls><summary>更新人物 <small>自动巡检 / 1对1 深雕</small></summary>
-<div class="memo-actions"><button type="button" data-persona-tab="auto" aria-pressed="true">自动巡检</button><button type="button" data-persona-tab="manual" aria-pressed="false">1对1 手动深雕</button></div>
+<details class="memo-card memo-option-group" data-persona-controls><summary>更新人物 <small>自动分批 / 手动按批</small></summary>
+<div class="memo-actions"><button type="button" data-persona-tab="auto" aria-pressed="true">自动分批</button><button type="button" data-persona-tab="manual" aria-pressed="false">手动按批</button></div>
 <div class="memo-card" data-persona-auto>
 <div class="memo-grid">${setting('dynamicPersonaEvery')}${setting('dynamicPersonaKeepRecent')}</div>
 ${setting('dynamicPersonaShieldStatic')}
@@ -52,7 +52,7 @@ ${field('当前聊天自动起算楼层', '<input data-persona-start type="numbe
 <div class="memo-actions"><button type="button" data-persona-save>保存设置</button></div>
 </div>
 <div class="memo-card" data-persona-manual hidden>
-<h4>按楼层分批手动更新（前批自动传后批）</h4><p class="memo-help">按「每批多少楼」顺序推进，前一批演进出的动态人设自动传给下一批作基线。每批内部仅对本批出场的常驻非玩家角色 1对1 深雕；也可手动勾选指定角色。</p>
+<h4>按楼层分批手动更新（前批自动传后批）</h4><p class="memo-help">按「每批多少楼」顺序推进，前一批演进出的动态人设自动传给下一批作基线。每批内部将活跃常驻非玩家角色打包填表增量更新（默认 1 批 1 次请求）；也可手动勾选指定角色。</p>
 <div class="memo-grid">${field('从哪一楼', '<input type="number" min="0" value="1" data-persona-manual-start>')}${field('到哪一楼', '<input type="number" min="0" data-persona-manual-end>')}${field('每批多少楼', '<input type="number" min="1" max="200" value="40" data-persona-manual-size>')}</div>
 <div class="memo-p2-char-picker" data-persona-manual-chars></div>
 <label><input type="checkbox" checked data-persona-manual-handoff> 完成后推进自动起算楼层</label>
@@ -160,7 +160,7 @@ export function mountDynamicPersona({ panel, app, run, host = globalThis }) {
   bind('[data-persona-manual-pause]', () => app.pauseDynamicPersonaManual());
   bind('[data-persona-manual-continue]', () => app.continueDynamicPersonaManual());
   bind('[data-persona-manual-discard]', async () => {
-    if (await host.confirm?.('清空待执行的 1对1 深雕队列？已完成的角色 YAML 档案保留。')) {
+    if (await host.confirm?.('清空待执行的人设更新队列？已完成的角色 YAML 档案保留。')) {
       await app.discardDynamicPersonaManual();
     }
   });

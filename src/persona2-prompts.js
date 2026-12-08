@@ -187,8 +187,17 @@ export function extractCharacterSceneClips(messages = [], {
   };
 }
 
-function tierGuidanceText(tier = 'T2') {
+function tierGuidanceText(tier = 'T2', { isEvolution = false } = {}) {
   const exCap = tierExampleCap(tier);
+  if (isEvolution) {
+    if (tier === 'T1') {
+      return '角色档位：T1（主角/核心主力 · 增量补丁）。仅输出本批新变化或缺失槽位；可补全/演进 add_canon_analysis（含「演绎出口」），新增示范切片最多 1~2 条。';
+    }
+    if (tier === 'T2') {
+      return '角色档位：T2（主要角色 · 增量补丁）。仅输出本批新变化或缺失槽位；可补全/演进精炼 add_canon_analysis（含「演绎出口」），新增示范切片最多 1~2 条。';
+    }
+    return '角色档位：T3（配角 · 轻量补丁）。仅输出本批新变化或缺失槽位，省略 canon_analysis 不硬凑假弧光，新增示范切片最多 1 条。';
+  }
   if (tier === 'T1') {
     return `角色档位：T1（主角/核心主力）。完整输出三大模块（character_profile + expression_guide + canon_analysis 含 2~4 组深层心理因果与末尾“演绎出口”）以及按交互对象独立的 target_attitudes；positive_examples 编写 4~${exCap} 条覆盖不同社交距离的鲜活示范切片。`;
   }
@@ -273,19 +282,19 @@ export function buildPersonaEvolutionRequest({
       preserveRules.push('增量演进规则：未发生实质变化的字段直接省略，无需重抄整份原档案；若本批揭示新身世可补充 character_profile.background，其余仅输出发生真实演进或需要补全的局部 YAML 子键。');
     }
     if (!hasActingArchetype) {
-      preserveRules.push('【补全气韵软标签】当前底稿尚无 character_profile.acting_archetype：请结合底稿与本批互动，补入 2~3 个贴合的软标签 tags、去脸谱化 note 与具体反差落点 flavor。');
+      preserveRules.push('【补全气韵软标签】当前底稿尚无 acting_archetype：请补入 2~3 个贴合的软标签 tags 与一句具体反差落点 flavor（去脸谱化说明由程序自动补齐，无需手写 note）。');
     }
     if (!hasCanonAnalysis && tier !== 'T3') {
-      preserveRules.push('【补全独立深层解析区】当前底稿尚无独立的 canon_analysis（原作解析 / 深层演绎解析）区块：请在不动摇原有客观档案的前提下，单独补写 canon_analysis（含 2~3 组具名心理因果/反差分析，每组 1~2 条具体因果子键，末尾以「演绎出口」收束成可直接落到戏上的演法总纲），与客观 YAML 保持清晰分舱。');
+      preserveRules.push('【补全独立深层解析区】当前底稿尚无独立的 canon_analysis（原作解析 / 深层演绎解析）区块：请在不动摇原有客观档案的前提下，通过 add_canon_analysis（或 canon_analysis）单独补写 2~3 组具名心理因果/反差分析及末尾「演绎出口」，与客观 YAML 保持清晰分舱。');
     }
   }
   const lockRule = preserveRules.join('\n');
 
   const system = [
     basePrompt,
-    tierGuidanceText(tier),
+    tierGuidanceText(tier, { isEvolution: true }),
     lockRule,
-    `若下方场景只是常规过场，该角色的处事方式、说话风格、心理水位与对象态度均无实质新演变，直接输出：\n\`\`\`yaml\nstatus: unchanged\nreason: 简短说明原因\n\`\`\`\n否则只输出包含变更子键的 YAML 代码块（顶层可含 character_profile、expression_guide${tier === 'T3' ? '' : '、canon_analysis'}、target_attitudes），未提及的子键由程序自动完整保留。`,
+    `若下方场景只是常规过场，该角色的处事方式、说话风格、心理水位与对象态度均无实质新演变，直接输出：\n\`\`\`yaml\nstatus: unchanged\nreason: 简短说明原因\n\`\`\`\n否则采用【填表式增量补丁】仅输出发生变动的槽位（\`status: patch\`，可选槽位：\`acting_archetype / add_core_traits / add_speaking_habits / add_positive_examples / add_boundaries${tier === 'T3' ? '' : ' / add_canon_analysis'} / target_attitudes\`；也兼容局部嵌套 YAML），未提及的旧字段由程序自动 100% 保留。`,
   ].join('\n\n');
 
   const rangeLabel = batchRange && Number.isInteger(batchRange.startIndex) && Number.isInteger(batchRange.endIndex)
@@ -348,21 +357,21 @@ export function buildPersonaBatchRequest({
 
   const sections = items.map((item, idx) => {
     const modeLabel = item.isEvolution ? '增量演进' : '初次建基';
-    const rules = [tierGuidanceText(item.tier)];
+    const rules = [tierGuidanceText(item.tier, { isEvolution: item.isEvolution })];
     if (item.isEvolution) {
       if (item.lockGlobal) {
-        rules.push('【锁定全局底色】只输出 target_attitudes，省略 character_profile、expression_guide 与 canon_analysis。');
+        rules.push('【锁定全局底色】只输出 target_attitudes，省略其余槽位。');
       } else {
         if (item.hasRichBaseline) {
-          rules.push('【完善设定保护】保留既有 basic、appearance、background、core_traits、speaking_habits、boundaries 与原解析，不覆盖缩略；仅以新增演进子键（如 core_traits.本局演进、canon_analysis.本局心理演进）或补充切片体现剧情转变。');
+          rules.push('【完善设定保护】保留既有 basic、appearance、background、core_traits、speaking_habits、boundaries 与原解析，不重抄不缩略；仅用 add_core_traits / add_speaking_habits / add_positive_examples / add_canon_analysis / target_attitudes 填入本批新增演进。');
         } else if (item.lockBackground) {
           rules.push('character_profile.background 保持入局前底色不动。');
         }
         if (!item.hasActingArchetype) {
-          rules.push('【补全气韵软标签】当前尚无 character_profile.acting_archetype，请补入 2~3 个软标签 tags、去脸谱化 note 与反差落点 flavor。');
+          rules.push('【补全气韵软标签】当前尚无 acting_archetype，请补入 tags（2~3 个软标签）与 flavor（一句反差落点白描），无需手写 note。');
         }
         if (!item.hasCanonAnalysis && item.tier !== 'T3') {
-          rules.push('【补全独立深层解析区】当前尚无独立的 canon_analysis，请在客观档案之外单独补写 canon_analysis（含 2~3 组心理因果分析 + 末尾「演绎出口」）。');
+          rules.push('【补全独立深层解析区】当前尚无独立的 canon_analysis，请通过 add_canon_analysis 单独补写 2~3 组心理因果分析 + 末尾「演绎出口」。');
         }
       }
     }

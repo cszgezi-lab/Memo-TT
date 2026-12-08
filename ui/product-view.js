@@ -504,7 +504,7 @@ function summaryModuleText({covered,missing,skipped,pending,next,batches=[],star
        const queued=unfinished&&manual.status==='running'||settings.dynamicPersonaEnabled&&!d.paused;
        status.textContent=`${running?'':`${label}${range}。`}${blocked?`${blocked}${queued?'；恢复后自动接续':''}。`:''}${s.requestQueueNotice?.startsWith('动态人设：')&&running?`${s.requestQueueNotice}。`:''}${detail??''}${progress}`;
        node.querySelector('[data-summary-state]').textContent=label;
-       nextButton.disabled=Boolean(d.busy);nextButton.title=unfinished?'按楼层顺序继续未完成的人设批次':'按每批楼数顺序演进动态人设（单批内仅对活跃常驻非玩家角色 1对1 深雕）';
+       nextButton.disabled=Boolean(d.busy);nextButton.title=unfinished?'按楼层顺序继续未完成的人设批次':'按每批楼数打包增量演进动态人设（单批仅更新活跃常驻非玩家角色）';
         nextButton.textContent=stopping?'等待当前请求退出…':running?'正在分批深雕…':unfinished?(retrying?'重试未完成批次':'继续未完成批次'):'同步下一批';
        pause.hidden=!d.busy&&!(unfinished&&manual.status==='running')&&!retrying;
        pause.disabled=stopping;pause.textContent='暂停任务';
@@ -818,7 +818,7 @@ const label=name.startsWith('test-')?`${API_INFO[name.slice(5)]?.title??'模型'
    void run(async()=>{
      const scope=JSON.stringify(readViewState(app).core?.scope);
      if(action==='delete'&&!await uiHost.confirm?.('删除此人设批次？删除尾部批次会自动回滚至该批前状态，手动编辑档案保留，聊天原文不变。'))return;
-     if(action==='regenerate'&&!await uiHost.confirm?.('重新生成此人设批次？将按顺序重新 1对1 深雕本批活跃角色。'))return;
+     if(action==='regenerate'&&!await uiHost.confirm?.('重新生成此人设批次？将按楼层顺序重新打包更新本批活跃角色。'))return;
      checkPersonaBatchScope(scope);
      const res=await app.manageDynamicPersonaBatches([key],action);
      personaSelected.delete(key);personaBatchRenderStamp='';paintSummaryModules(readViewState(app));
