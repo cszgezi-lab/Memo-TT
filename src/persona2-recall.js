@@ -105,13 +105,15 @@ export function buildPersonaInjection({
     return 3;
   };
 
-  // 2. Rank on-stage profiles (weight >= 3 or has explicit userDirectives), cap at maxOnStage
+  // 2. Rank on-stage profiles (weight >= 3, explicit userDirectives, or active evolved weight >= 2 guest/original), cap at maxOnStage
   const onStageProfiles = activeProfiles
     .filter(p => {
       const k = foldName(p.name);
       if (!onStageKeys.has(k)) return false;
       const hasDir = (p.userDirectives?.length ?? 0) > 0 || (directiveOverrides?.[k]?.length ?? 0) > 0;
-      return weightOf(p.name) >= 3 || hasDir;
+      const w = weightOf(p.name);
+      const isEvolvedGuest = w >= 2 && Boolean(p.evolvedAt || p.manual || !p.adoptedFromCanon);
+      return w >= 3 || hasDir || isEvolvedGuest;
     })
     .sort((a, b) => weightOf(b.name) - weightOf(a.name) || (b.through ?? 0) - (a.through ?? 0))
     .slice(0, maxOnStage);

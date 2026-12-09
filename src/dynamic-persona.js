@@ -23,6 +23,7 @@ import {
   parsePersona2BatchYaml,
   renderFullPersonaYaml,
   mergePersonaYamlPatch,
+  capturePersonaBaselineCounts,
   roleTierForWeight,
 } from './persona2-yaml.js';
 import { auditAndCleanPersonaYaml } from './persona2-craft-gate.js';
@@ -397,6 +398,7 @@ export function createDynamicPersona({
       text: renderFullPersonaYaml(cleanedYaml),
       bindings: item.bindings,
       adoptedFromCanon: true,
+      baselineCounts: capturePersonaBaselineCounts(cleanedYaml),
       lockBackground: true,
       lockGlobal: false,
       locked: false,
@@ -831,6 +833,7 @@ export function createDynamicPersona({
               lockBackground: canonLocked(base),
               lockGlobal: Boolean(base.lockGlobal),
               preserveBaseline: hasRichBaseline,
+              baselineCounts: base.baselineCounts ?? null,
             })
           : mergePersonaYamlPatch(null, gatedYaml, { dictionary: dictionary(), tier });
 
@@ -1473,6 +1476,7 @@ export function createDynamicPersona({
                   lockBackground: item.lockBackground,
                   lockGlobal: item.lockGlobal,
                   preserveBaseline: item.hasRichBaseline,
+                  baselineCounts: item.base.baselineCounts ?? null,
                 })
               : mergePersonaYamlPatch(null, gatedYaml, { dictionary: dictionary(), tier: item.tier });
             const renderedText = renderFullPersonaYaml(mergedYaml);

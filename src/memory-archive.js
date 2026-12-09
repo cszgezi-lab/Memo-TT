@@ -151,10 +151,29 @@ function slimMemo2ChunkRecords(chunk,liveById){
 
 async function pruneArchiveDocuments(docs,scope,sourceRows,view,check){
  const byAddr=new Map(docs.map(d=>[addressKey(d),clone(d)])),liveById=new Map(sourceRows.map(s=>[s.id,s]));
+ // Slim Persona 2.0 batch-rollback snapshots inside exported archives: retain the
+ // latest 3 saved floor-batch snapshots (covering ~120-150 recent floors for exact
+ // branch rollback) while dropping older full-profile snapshots that otherwise bloat
+ // long-chat archives by 70%+. Local TT storage is untouched.
+ const keepBatchSnapKeys=(()=>{
+  const dp=byAddr.get(addressKey({namespace:WORK,key:workKey(scope,'dynamic-persona')}))?.value;
+  if(dp?.engineVersion!==2)return null;
+  const savedFloor=(dp.batches??[])
+   .filter(b=>b&&b.status==='saved'&&b.batchSnapshotId)
+   .sort((a,b)=>(a.endIndex??0)-(b.endIndex??0));
+  const recentIds=new Set(savedFloor.slice(-3).map(b=>workKey(scope,b.batchSnapshotId)));
+  for(const it of dp.manualPlan?.items??[])if(it?.batchSnapshotId)recentIds.add(workKey(scope,it.batchSnapshotId));
+  return recentIds;
+ })();
+ const keepWorkEntry=e=>{
+  if(e.namespace!==WORK||!keepBatchSnapKeys)return true;
+  if(e.value?.kind==='persona2-batch-snapshot')return keepBatchSnapKeys.has(e.key);
+  return true;
+ };
  const ptrKey=memoryPointer(scope),ptrEntry=byAddr.get(addressKey({namespace:MEMORY,key:ptrKey}));
  const batchesKey=workKey(scope,'summary-batches'),batchesEntry=byAddr.get(addressKey({namespace:WORK,key:batchesKey}));
  if(!ptrEntry?.value?.manifestRef){
-  return [...byAddr.values()].filter(e=>e.namespace!==MEMORY||(!e.key.startsWith('task-')&&!e.key.startsWith('checkpoint-')));
+  return [...byAddr.values()].filter(e=>keepWorkEntry(e)&&(e.namespace!==MEMORY||(!e.key.startsWith('task-')&&!e.key.startsWith('checkpoint-'))));
  }
  const manifestKey=ptrEntry.value.manifestRef,manifestEntry=byAddr.get(addressKey({namespace:MEMORY,key:manifestKey}));
  const manifest=clone(manifestEntry?.value);
@@ -220,7 +239,7 @@ async function pruneArchiveDocuments(docs,scope,sourceRows,view,check){
   });
   byAddr.set(addressKey({namespace:WORK,key:batchesKey}),{namespace:WORK,key:batchesKey,value:cleanBatches});
  }
- return [...byAddr.values()].filter(e=>e.namespace!==MEMORY||keptMemoryKeys.has(e.key));
+ return [...byAddr.values()].filter(e=>keepWorkEntry(e)&&(e.namespace!==MEMORY||keptMemoryKeys.has(e.key)));
 }
 
 export async function exportMemoryArchive({session,store,cleanMessages=x=>x,check=()=>{},vectorKeys=[]}){

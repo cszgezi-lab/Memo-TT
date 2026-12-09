@@ -18,7 +18,6 @@ const MODULE_PREAMBLE_RE = /^(?:本模块(?:用于|补充|说明)|前半部客�
 // Symmetric dialectic & double-negative clichés forbidden by worldbook-character-craft
 const DOUBLE_NEG_RE = /(?:没有|没)([^。！？\n；;]{1,22})[，,、]?(?:也没有|也没)([^。！？\n；;]{1,22})/gu;
 const NOT_BUT_RE = /(?:并非|不是|从来不是)([^。！？\n；;]{1,24})[，,、]?而是([^。！？\n；;]{1,28})/gu;
-const BOTH_AND_RE = /既([^。！？\n；;]{1,18})[，,、]?(?:又|也)([^。！？\n；;]{1,18})/gu;
 
 // Hard preachy prohibitions & archaic/polluted word origins
 const HARD_BAN_RE = /(?:严禁|切忌|绝不|严厉禁止|务必严格|严守[^，。；;\n]{0,16}边界)/gu;
@@ -75,11 +74,6 @@ function sanitizeProseLine(text, report) {
     NOT_BUT_RE.lastIndex = 0;
     out = out.replace(NOT_BUT_RE, (_, _a, b) => `更偏向${b.trim()}`);
     report.fixes.push('not_but_cliche_rewritten');
-  }
-  if (BOTH_AND_RE.test(out)) {
-    BOTH_AND_RE.lastIndex = 0;
-    out = out.replace(BOTH_AND_RE, (_, a, b) => `带着${a.trim()}，同时也带着${b.trim()}`);
-    report.fixes.push('both_and_cliche_rewritten');
   }
   if (HARD_BAN_RE.test(out)) {
     HARD_BAN_RE.lastIndex = 0;

@@ -726,9 +726,28 @@ export function renderPersonaGlobalYaml(data, { includeCanonAnalysis = true, exp
   if (!expressionOnly && data.character_profile) {
     const txt = serializeYamlNode({ character_profile: data.character_profile }, 0);
     if (txt) blocks.push(txt);
+  } else if (expressionOnly && data.character_profile?.acting_archetype) {
+    const txt = serializeYamlNode({ acting_archetype: data.character_profile.acting_archetype }, 0);
+    if (txt) blocks.push(txt);
   }
   if (data.expression_guide) {
-    const txt = serializeYamlNode({ expression_guide: data.expression_guide }, 0);
+    let exprNode = data.expression_guide;
+    if (expressionOnly && typeof exprNode === 'object') {
+      // Companion overlay on top of an already-present original card: keep only the
+      // concise speaking adjustments + latest 4 evolved examples/boundaries instead of
+      // re-dumping 20+ examples already inside the original worldbook entry.
+      exprNode = clone(exprNode);
+      if (Array.isArray(exprNode.positive_examples) && exprNode.positive_examples.length > 4) {
+        exprNode.positive_examples = exprNode.positive_examples.slice(-4);
+      }
+      if (Array.isArray(exprNode.voice_examples) && exprNode.voice_examples.length > 4) {
+        exprNode.voice_examples = exprNode.voice_examples.slice(-4);
+      }
+      if (Array.isArray(exprNode.boundaries) && exprNode.boundaries.length > 4) {
+        exprNode.boundaries = exprNode.boundaries.slice(-4);
+      }
+    }
+    const txt = serializeYamlNode({ expression_guide: exprNode }, 0);
     if (txt) blocks.push(txt);
   }
   if (includeCanonAnalysis && data.canon_analysis) {
@@ -786,14 +805,52 @@ function exampleSlotTag(line) {
   return m ? foldName(m[1]) : '';
 }
 
-function mergePositiveExamples(baseList = [], patchList = [], cap = 6, { preserveBase = false } = {}) {
+export function capturePersonaBaselineCounts(yaml) {
+  if (!yaml || typeof yaml !== 'object') return null;
+  const objLen = o => (o && typeof o === 'object' && !Array.isArray(o) ? Object.keys(o).length : 0);
+  return {
+    positiveExamples: normalizeStringList(yaml.expression_guide?.positive_examples).length,
+    voiceExamples: normalizeStringList(yaml.expression_guide?.voice_examples).length,
+    boundaries: normalizeStringList(yaml.expression_guide?.boundaries).length,
+    coreTraits: objLen(yaml.character_profile?.core_traits),
+    speakingHabits: objLen(yaml.expression_guide?.speaking_habits),
+    canonAnalysis: objLen(yaml.canon_analysis),
+  };
+}
+
+const CANONICAL_TRAIT_ANCHORS = new Set(['外在底色', '内在底色', '压力与防御机制', '底色', '演绎出口']);
+
+function capDynamicMapKeys(mapObj, { protectedCount = 0, maxDynamic = 4 } = {}) {
+  if (!mapObj || typeof mapObj !== 'object' || Array.isArray(mapObj)) return mapObj;
+  const entries = Object.entries(mapObj);
+  const anchorKeys = new Set();
+  entries.forEach(([k], idx) => {
+    if (idx < protectedCount || CANONICAL_TRAIT_ANCHORS.has(k)) anchorKeys.add(k);
+  });
+  const anchors = [];
+  const dynamics = [];
+  for (const [k, v] of entries) {
+    if (anchorKeys.has(k)) anchors.push([k, v]);
+    else dynamics.push([k, v]);
+  }
+  if (dynamics.length <= maxDynamic) return mapObj;
+  return Object.fromEntries([...anchors, ...dynamics.slice(-maxDynamic)]);
+}
+
+function mergePositiveExamples(baseList = [], patchList = [], cap = 6, { preserveBase = false, authorAnchorCount = null } = {}) {
   const base = normalizeStringList(baseList);
-  const out = [...base];
   const incoming = normalizeStringList(patchList);
-  const effectiveCap = preserveBase
-    ? Math.max(cap, base.length + 2)
-    : Math.max(cap, base.length);
-  const protectedCount = preserveBase ? base.length : Math.min(1, base.length);
+  // Protect ALL true author-written examples, while capping dynamic additions to a rolling +3 tail
+  // so 20+ floor batches never compound into 30+ bloated examples!
+  const protectedCount = Number.isInteger(authorAnchorCount) && authorAnchorCount >= 0
+    ? Math.min(authorAnchorCount, base.length)
+    : (preserveBase ? Math.min(base.length, 6) : Math.min(1, base.length));
+  const maxTotal = Math.max(cap, protectedCount + 3);
+
+  // If a pre-existing save already bloated past maxTotal, keep author anchors + newest tail before merging
+  const out = base.length > maxTotal
+    ? [...base.slice(0, protectedCount), ...base.slice(-(maxTotal - protectedCount))]
+    : [...base];
 
   for (const item of incoming) {
     const folded = foldName(item);
@@ -804,21 +861,22 @@ function mergePositiveExamples(baseList = [], patchList = [], cap = 6, { preserv
       if (idx >= 0) {
         // Protect author-written example slots from being shrunk or wiped by a shorter line
         if (preserveBase && idx < protectedCount && item.length < out[idx].length * 0.85) {
-          if (out.length < effectiveCap) out.push(item);
+          if (out.length < maxTotal) out.push(item);
           continue;
         }
         out[idx] = item;
         continue;
       }
     }
-    if (out.length < effectiveCap) {
+    if (out.length < maxTotal) {
       out.push(item);
     } else if (out.length > protectedCount) {
-      // Rotate only dynamic tail slots, never overwriting protected author anchor slots
-      out.splice(out.length - 1, 1, item);
+      // Rotate oldest dynamic tail slot (FIFO) while preserving all author anchor slots
+      out.splice(protectedCount, 1);
+      out.push(item);
     }
   }
-  return out.slice(0, effectiveCap);
+  return out.slice(0, maxTotal);
 }
 
 const PROTECTED_IDENTITY_SECTIONS = new Set(['basic', 'appearance', 'background']);
@@ -944,6 +1002,7 @@ export function mergePersonaYamlPatch(base, patch, {
   lockBackground = false,
   lockGlobal = false,
   preserveBaseline = false,
+  baselineCounts = null,
 } = {}) {
   const baseDoc = base && typeof base === 'object'
     ? clone(base)
@@ -962,6 +1021,15 @@ export function mergePersonaYamlPatch(base, patch, {
         skipKeys: skip,
         preserveBaseline: richBase,
       });
+      if (out.character_profile?.core_traits && typeof out.character_profile.core_traits === 'object') {
+        const coreProtected = Number.isInteger(baselineCounts?.coreTraits)
+          ? baselineCounts.coreTraits
+          : (richBase ? 3 : 2);
+        out.character_profile.core_traits = capDynamicMapKeys(out.character_profile.core_traits, {
+          protectedCount: coreProtected,
+          maxDynamic: 4,
+        });
+      }
       // Evolve acting_archetype cleanly (update tags on genuine shift, never pile up contradictory tags)
       if (patch.character_profile.acting_archetype) {
         const incomingArch = normalizeActingArchetype(patch.character_profile.acting_archetype);
@@ -981,12 +1049,21 @@ export function mergePersonaYamlPatch(base, patch, {
         skipKeys: new Set(['positive_examples', 'voice_examples', 'boundaries']),
         preserveBaseline: richBase,
       });
+      if (nextExpr.speaking_habits && typeof nextExpr.speaking_habits === 'object' && !Array.isArray(nextExpr.speaking_habits)) {
+        const speakProtected = Number.isInteger(baselineCounts?.speakingHabits)
+          ? baselineCounts.speakingHabits
+          : (richBase ? 3 : 2);
+        nextExpr.speaking_habits = capDynamicMapKeys(nextExpr.speaking_habits, {
+          protectedCount: speakProtected,
+          maxDynamic: 4,
+        });
+      }
       if (Array.isArray(patch.expression_guide.positive_examples) && patch.expression_guide.positive_examples.length) {
         nextExpr.positive_examples = mergePositiveExamples(
           prevExpr.positive_examples,
           patch.expression_guide.positive_examples,
           tierExampleCap(tier),
-          { preserveBase: richBase },
+          { preserveBase: richBase, authorAnchorCount: baselineCounts?.positiveExamples ?? null },
         );
       }
       if (Array.isArray(patch.expression_guide.voice_examples) && patch.expression_guide.voice_examples.length) {
@@ -994,26 +1071,41 @@ export function mergePersonaYamlPatch(base, patch, {
           prevExpr.voice_examples,
           patch.expression_guide.voice_examples,
           tierExampleCap(tier),
-          { preserveBase: richBase },
+          { preserveBase: richBase, authorAnchorCount: baselineCounts?.voiceExamples ?? null },
         );
       }
       if (Array.isArray(patch.expression_guide.boundaries) && patch.expression_guide.boundaries.length) {
         const prevBounds = normalizeStringList(prevExpr.boundaries);
-        const boundCap = Math.max(4, prevBounds.length + 2);
+        const boundProtected = Number.isInteger(baselineCounts?.boundaries)
+          ? Math.min(baselineCounts.boundaries, prevBounds.length)
+          : (richBase ? Math.min(prevBounds.length, 5) : Math.min(2, prevBounds.length));
+        const boundCap = Math.max(4, boundProtected + 3);
+        const trimmedPrev = prevBounds.length > boundCap
+          ? [...prevBounds.slice(0, boundProtected), ...prevBounds.slice(-(boundCap - boundProtected))]
+          : prevBounds;
         const mergedBounds = mergeObjectNonDestructive(
-          { list: prevBounds },
+          { list: trimmedPrev },
           { list: normalizeStringList(patch.expression_guide.boundaries) },
-          { listCap: boundCap },
+          { listCap: boundCap + 4 },
         ).list;
-        nextExpr.boundaries = mergedBounds.slice(0, boundCap);
+        nextExpr.boundaries = mergedBounds.length > boundCap
+          ? [...mergedBounds.slice(0, boundProtected), ...mergedBounds.slice(-(boundCap - boundProtected))]
+          : mergedBounds;
       }
       out.expression_guide = nextExpr;
     }
     if (patch.canon_analysis && typeof patch.canon_analysis === 'object') {
       // Allow canon_analysis for T1/T2 or any card that already has one
       if (tier !== 'T3' || (out.canon_analysis && Object.keys(out.canon_analysis).length > 0)) {
-        out.canon_analysis = mergeObjectNonDestructive(out.canon_analysis, patch.canon_analysis, {
+        const mergedCanon = mergeObjectNonDestructive(out.canon_analysis, patch.canon_analysis, {
           preserveBaseline: richBase,
+        });
+        const canonProtected = Number.isInteger(baselineCounts?.canonAnalysis)
+          ? baselineCounts.canonAnalysis
+          : (richBase ? 4 : 2);
+        out.canon_analysis = capDynamicMapKeys(mergedCanon, {
+          protectedCount: canonProtected,
+          maxDynamic: 3,
         });
       }
     }
