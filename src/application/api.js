@@ -104,12 +104,15 @@ const application={previewSummary: appScope.previewSummary,runFocusSummary:(...a
     async dispose(){appScope.disposed=true;clearTimeout(appScope.stopForceTimer);appScope.stopForceTimer=null;appScope.host.document?.removeEventListener?.('visibilitychange',appScope.resumeAutomaticTasks);appScope.host.removeEventListener?.('online',appScope.resumeAutomaticTasks);await appScope.dynamicPersona.dispose();appScope.host.document?.removeEventListener?.('visibilitychange',appScope.resumeVectorMaintenance);appScope.host.removeEventListener?.('online',appScope.resumeVectorMaintenance);appScope.host.removeEventListener?.('offline',appScope.resumeVectorMaintenance);appScope.tracking=false;clearTimeout(appScope.followTimer);appScope.followTimer=null;appScope.followPending=false;for(const off of [...appScope.chatListeners.splice(0),...appScope.generationListeners.splice(0)]){try{await off();}catch{}}await appScope.disable();await appScope.injectionLog?.flush();appScope.epoch++;await appScope.core.dispose();appScope.stopRequestScheduler();appScope.stopTransportDiagnostics();appScope.stopErrorBoundary();for(const resolve of appScope.followWaiters.splice(0))resolve();await appScope.flushDiagnostics();await appScope.hostAdapter?.dispose?.();},
   };
   application.exportMemoryArchive=()=>appScope.logged('operation',async()=>{
+    if(appScope.dynamicPersona.state.busy)throw new Error('请等待动态人设任务结束后再导出记忆档案');
     const op=appScope.begin();try{return await appScope.core.exportMemoryArchive({check:op.check});}finally{op.finish();}
   },{action:'exportMemoryArchive',stage:'archive_build'});
   application.previewMemoryArchive=async archive=>{
+    if(appScope.dynamicPersona.state.busy)throw new Error('请等待动态人设任务结束后再比较记忆档案');
     const op=appScope.begin();try{return await appScope.core.previewMemoryArchive(archive,{check:op.check});}finally{op.finish();}
   };
   application.importMemoryArchive=async(archive,{previewHash}={})=>{
+    if(appScope.dynamicPersona.state.busy)throw new Error('请等待动态人设任务结束后再导入记忆档案');
     const op=appScope.begin();let result;try{result=await appScope.core.importMemoryArchive(archive,{previewHash,check:op.check});}finally{op.finish();}
     await appScope.open({enable:appScope.enabled,rebind:true});appScope.setMessage(`已继承 ${result.summaryBatches} 个总结批次、${result.personaBatches} 个人设批次；原聊天档案保留`);return result;
   };

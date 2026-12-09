@@ -293,7 +293,10 @@ export async function importMemoryArchive({archive,session,global,previewHash,ch
     for(const [k,v] of Object.entries(baseProgress)){
      if(v&&Number.isInteger(v.lastProcessedFloor)&&v.lastProcessedFloor<=plan.personaThrough)nextProgress[k]=v;
     }
-    await verifiedWrite(store,wp('dynamic-persona'),{...persona,engineVersion:2,profiles,characterProgress:nextProgress,batches:keptBatches,manualPlan:null,paused:true});
+    let nextStartFloor=Number.isSafeInteger(persona.startFloor)?persona.startFloor:1;
+    if(removedFloor.length&&Number.isSafeInteger(removedFloor[0].startIndex))nextStartFloor=Math.min(nextStartFloor,removedFloor[0].startIndex);
+    else if(nextStartFloor>plan.personaThrough+1)nextStartFloor=Math.max(1,plan.personaThrough+1);
+    await verifiedWrite(store,wp('dynamic-persona'),{...persona,engineVersion:2,startFloor:nextStartFloor,profiles,characterProgress:nextProgress,batches:keptBatches,manualPlan:null,paused:true});
    }else{
     const removed=(persona.batches??[]).filter(b=>b.status==='saved'&&b.endIndex>plan.personaThrough).sort((a,b)=>a.startIndex-b.startIndex);
     let profiles=persona.profiles??[];if(removed.length){const prior=removed[0].versionId?await read(removed[0].versionId):null;if(!Array.isArray(prior?.profiles))throw fail('分叉点的人设恢复版本缺失，未启用分支');profiles=prior.profiles;}

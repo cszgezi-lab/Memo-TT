@@ -1128,6 +1128,7 @@ export function createDynamicPersona({
           status: 'saved',
           batchSnapshotId,
           characters: [],
+          ...(batchSpec.explicitCharacters ? { explicitCharacters: true } : {}),
           characterResults: [],
           updatedCount: 0,
           unchangedCount: 0,
@@ -1137,8 +1138,12 @@ export function createDynamicPersona({
         };
         await transact(async () => {
           check(bound);
+          const replaced = data.batches.filter(b => b.id === batchId || (b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
           const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
           await save({ ...data, batches: [...filtered, emptyRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
+          for (const old of replaced) {
+            if (old.batchSnapshotId && old.batchSnapshotId !== batchSnapshotId) await dropSnapshot(bound, old.batchSnapshotId);
+          }
         });
         view = { ...view, status: 'saved', message: `${startIndex}–${endIndex} 楼无活跃常驻角色出场（0 API，已记录）` };
         emit();
@@ -1568,6 +1573,7 @@ export function createDynamicPersona({
         status: 'saved',
         batchSnapshotId,
         characters: targetNames,
+        ...(batchSpec.explicitCharacters ? { explicitCharacters: true } : {}),
         characterResults: finalResults,
         updatedCount: finalResults.filter(r => r.status === 'saved').length,
         unchangedCount: finalResults.filter(r => r.status === 'unchanged').length,
@@ -1576,8 +1582,12 @@ export function createDynamicPersona({
       };
       await transact(async () => {
         check(bound);
+        const replaced = data.batches.filter(b => b.id === batchId || (b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
         const filtered = data.batches.filter(b => b.id !== batchId && !(b.kind === 'floor_batch' && b.startIndex === startIndex && b.endIndex === endIndex));
         await save({ ...data, batches: [...filtered, savedRow].sort((a, b) => a.startIndex - b.startIndex) }, bound);
+        for (const old of replaced) {
+          if (old.batchSnapshotId && old.batchSnapshotId !== batchSnapshotId) await dropSnapshot(bound, old.batchSnapshotId);
+        }
       });
       diagnostic({
         task: 'persona',
@@ -1695,6 +1705,7 @@ export function createDynamicPersona({
         startIndex: s,
         endIndex: e,
         characters: explicitChars,
+        explicitCharacters: explicitChars.length > 0,
         status: 'pending',
         characterResults: [],
       });
@@ -1845,8 +1856,12 @@ export function createDynamicPersona({
       await transact(async () => {
         check(bound);
         let nextPlan = data.manualPlan ? clone(data.manualPlan) : null;
+        const removedCandidateSnaps = [];
         if (nextPlan && Array.isArray(nextPlan.items)) {
           const before = nextPlan.items.length;
+          for (const it of nextPlan.items) {
+            if (keySet.has(batchKeyOf(it, true)) && it.batchSnapshotId) removedCandidateSnaps.push(it.batchSnapshotId);
+          }
           nextPlan.items = nextPlan.items.filter(it => !keySet.has(batchKeyOf(it, true)));
           deletedCount += before - nextPlan.items.length;
           if (!nextPlan.items.length) nextPlan = null;
@@ -1895,6 +1910,9 @@ export function createDynamicPersona({
 
         for (const b of removedSaved) {
           if (b.batchSnapshotId) await dropSnapshot(bound, b.batchSnapshotId);
+        }
+        for (const snapId of removedCandidateSnaps) {
+          await dropSnapshot(bound, snapId);
         }
       });
       view = {
@@ -1969,7 +1987,8 @@ export function createDynamicPersona({
           kind: 'floor_batch',
           startIndex: t.startIndex,
           endIndex: t.endIndex,
-          characters: Array.isArray(t.characters) ? t.characters : [],
+          characters: t.explicitCharacters && Array.isArray(t.characters) ? t.characters : [],
+          explicitCharacters: Boolean(t.explicitCharacters && Array.isArray(t.characters) && t.characters.length),
           status: 'pending',
           characterResults: [],
         });
@@ -2006,7 +2025,13 @@ export function createDynamicPersona({
   async function discardManual() {
     check();
     if (job) throw new Error('请先停止正在运行的任务');
-    await transact(() => save({ ...data, manualPlan: null }));
+    const bound = currentWorkspace;
+    await transact(async () => {
+      check(bound);
+      const staleSnaps = (data.manualPlan?.items ?? []).map(it => it.batchSnapshotId).filter(Boolean);
+      await save({ ...data, manualPlan: null }, bound);
+      for (const snapId of staleSnaps) await dropSnapshot(bound, snapId);
+    });
     return { message: '已清除待执行深雕队列，已完成的角色 YAML 保留' };
   }
 
