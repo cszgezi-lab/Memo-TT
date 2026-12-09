@@ -327,8 +327,8 @@ export function personFieldRow({ label, value, source, category, id, clamp = 1 }
     </div>
   </div>`;
 }
-const fieldGroup = (title, count, rows, empty, { category = '', add = '' } = {}) => `<section class="memo-field-group" data-people-module="${esc(category)}">
-  <header><span>${esc(title)} <small>${count}</small></span>${add ? `<button type="button" data-people-add="${esc(add)}">新增</button>` : ''}</header>
+const fieldGroup = (title, count, rows, empty, { category = '', add = '', addLabel = '+ 新增' } = {}) => `<section class="memo-field-group" data-people-module="${esc(category)}">
+  <header><span>${esc(title)} <small>${count}</small></span>${add ? `<button type="button" data-people-add="${esc(add)}">${esc(addLabel)}</button>` : ''}</header>
   ${rows || `<p class="memo-help">${esc(empty)}</p>`}
 </section>`;
 export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], editing = '',allPeople=[], avatar = '', modules=[], cards=[]) {
@@ -404,7 +404,7 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
   const relations = `${fieldGroup('关系', relationThreads.length, relationshipRows, '还没有关系记录。', { category: 'relationshipChanges', add: 'relationship' })}${fieldGroup('约定', currentCommitments.length, commitmentRows, '还没有约定。', { category: 'commitmentChanges', add: 'commitment' })}`;
   const experiences = newestFirst(consolidateEvolvingEvents((group.records ?? []).filter(r => r.category === 'events')));
   const awareness = newestFirst((group.records ?? []).filter(r => r.category === 'awarenessChanges'));
-  const experience = `${fieldGroup('相关经历', experiences.length, personRows(experiences, 'events'), '还没有归属此人物的经历记录。', { category: 'events' })}${fieldGroup('知情记录', awareness.length, personRows(awareness, 'awarenessChanges'), '还没有知情记录。', { category: 'awarenessChanges' })}`;
+  const experience = `${fieldGroup('知情记录', awareness.length, personRows(awareness, 'awarenessChanges'), '还没有知情记录。可点右上角「+ 补充知情」记一条普通记忆（不占强调权重）。', { category: 'awarenessChanges', add: 'awareness', addLabel: '+ 补充知情' })}${fieldGroup('相关经历', experiences.length, personRows(experiences, 'events'), '还没有归属此人物的经历记录。', { category: 'events', add: 'experience', addLabel: '+ 补充经历' })}`;
   const voice = `${fieldGroup('角色心迹', group.diaries.length, diaryRows, '还没有心迹。', { category: 'diary' })}${fieldGroup('关键台词', group.dialogues.length, dialogueRows, '还没有关键台词。', { category: 'dialogue' })}<div class="memo-actions">${openButton(group, 'diary', '全部心迹', profileId)}${openButton(group, 'dialogue', '全部台词', profileId)}</div>`;
   const management = `${group.ambiguous ? '<p class="memo-help" role="status">此称呼对应多人，暂不归入任何人的档案。请从全部记录核对姓名或在召回字典中确认别称。</p>' : ''}${personaBindHTML(group, allProfiles,allPeople)}${peopleMergeHTML(allProfiles,group)}<div class="memo-actions memo-person-bar"><button type="button" class="danger" data-people-remove>删除人物记录</button></div>`;
   const ownedModules=modules.filter(m=>!m.archived&&[group.name,...group.aliases].some(n=>nameKey(n)===nameKey(m.subject)));
@@ -423,7 +423,7 @@ export function peopleDetailHTML(group, allProfiles = group?.profiles ?? [], edi
         isManualRole ? `<button type="button" class="memo-casting-pill memo-casting-pill-reset" data-quick-role-auto title="解除手动锁定，恢复随总结自动更新定位">恢复自动</button>` : ''
       }</div><p class="memo-casting-mode-hint">${isManualRole ? `已手动锁定（权重 ${weightVal} · 后续总结不会覆盖）` : `自动分析定位（权重 ${weightVal} · 随每批总结自动更新，点击上方胶囊可手动锁定）`}</p>`
     : '';
-  return `<div class="memo-person-detail-head"><button type="button" data-people-back>返回人物</button><div class="memo-person-identity">${personAvatarHTML(group, avatar)}<div><h4 data-people-title tabindex="-1">${esc(group.name)}</h4><p class="memo-help">${esc(personaCastingLabel(casting, { showWeight: true }))}</p>${quickCastingHTML}</div></div><p class="memo-person-detail-stats memo-help">${esc(stats)}</p></div><div class="memo-person-categories">
+  return `<div class="memo-person-detail-head"><div class="memo-person-detail-top"><button type="button" data-people-back>返回人物</button></div><div class="memo-person-identity">${personAvatarHTML(group, avatar)}<div class="memo-person-identity-text"><h4 data-people-title tabindex="-1">${esc(group.name)}</h4><p class="memo-help">${esc(personaCastingLabel(casting, { showWeight: true }))}</p></div></div>${quickCastingHTML ? `<div class="memo-person-casting-bar">${quickCastingHTML}</div>` : ''}<p class="memo-person-detail-stats memo-help">${esc(stats)}</p></div><div class="memo-person-categories">
     ${personCategory('basic', '基本资料', '姓名、头像与定位', basic)}
     ${personCategory('emphasis', '强调', emphasis.length?`${emphasis.length} 条`:'未设置', emphasisHTML||'<p class="memo-help">请先确认此称呼对应的人物。</p>')}
     ${personCategory('attributes', '人物属性', `${group.fieldCount} 项属性`, fieldGroup('属性',group.fieldCount,factRows,'还没有属性记录。',{category:'entityFactChanges',add:'attribute'}))}
@@ -586,15 +586,19 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
     const group=groups.find(g=>g.key===selected);if(kind!=='person'&&(!group||group.ambiguous))return;
     const body=root.closest?.('.memo-body'),top=body?.scrollTop;
     draft={kind,record,scope,key:group?.key,name:group?.name,token:makeId('draft'),...extra};
-    $('[data-people-compose-title]').textContent=({person:'新角色',module:'新增模块','module-value':'新增记录'})[kind]??(record?'修改记录':'新增记录');
+    $('[data-people-compose-title]').textContent=({person:'新角色',module:'新增模块','module-value':'新增记录',awareness:`补充知情（普通记忆 · ${group?.name??''}）`,experience:`补充经历（普通记忆 · ${group?.name??''}）`,relationship:`新增关系（${group?.name??''}）`,persona:`新增人设变化（${group?.name??''}）`,commitment:`新增约定（${group?.name??''}）`})[kind]??(record?'修改记录':'新增记录');
     $('[data-people-compose-name-label]').hidden=kind!=='person';
     $('[data-people-compose-name]').value=kind==='person'?'':group?.name??'';$('[data-people-compose-name]').disabled=kind!=='person';
-    $('[data-people-compose-field-label]').hidden=!['attribute','module'].includes(kind);$('[data-people-compose-field-caption]').textContent=kind==='module'?'模块名称':'属性名称';
-    $('[data-people-compose-field]').value=record?factKey(record)??'':'';
+    const needsField=['attribute','module','relationship','persona'].includes(kind)&&!(record&&['relationship','persona'].includes(kind));
+    $('[data-people-compose-field-label]').hidden=!needsField;
+    $('[data-people-compose-field-caption]').textContent=kind==='module'?'模块名称':['relationship','persona'].includes(kind)?'对方姓名（对象）':'属性名称';
+    $('[data-people-compose-field]').value=record?(factKey(record)??record.to??record.object??''):'';
     $('[data-people-compose-text-label]').hidden=kind==='person';
-    $('[data-people-compose-text]').value=record?String(record.to??record.value??record.newValue??recordDescription(record)):'';
+    const textArea=$('[data-people-compose-text]');
+    textArea.placeholder=['awareness','experience'].includes(kind)?'写一句事实即可（按普通记忆按需召回，不占高优强调权重）':'';
+    textArea.value=record?String(record.to??record.value??record.newValue??recordDescription(record)):'';
     composeNode.hidden=false;positionCompose();
-    $(kind==='person'?'[data-people-compose-name]':['attribute','module'].includes(kind)?'[data-people-compose-field]':'[data-people-compose-text]')?.focus({preventScroll:true});
+    $(kind==='person'?'[data-people-compose-name]':needsField?'[data-people-compose-field]':'[data-people-compose-text]')?.focus({preventScroll:true});
     if(body&&top!==undefined)body.scrollTop=top;
   }
   function addFor(kind){compose(kind);}
@@ -719,13 +723,14 @@ export function mountPeopleView({ panel, app, run, host, setPage, onSelect, avat
       if(!draft)return;const action={...draft},name=$('[data-people-compose-name]').value.trim(),field=$('[data-people-compose-field]').value.trim(),text=$('[data-people-compose-text]').value.trim();
       void run(async()=>{
         if(scope!==action.scope||JSON.stringify(app.state.scope??app.state.core?.scope??null)!==action.scope)throw Error('聊天已切换，请重新编辑');
-        if(action.kind==='person'?!name:action.kind==='module'?!field:!text||action.kind==='attribute'&&!field)throw Error(action.kind==='person'?'请填写姓名':'请填写名称和内容');
+        if(action.kind==='person'?!name:action.kind==='module'?!field:!text||['attribute','relationship','persona'].includes(action.kind)&&!action.record&&!field)throw Error(action.kind==='person'?'请填写姓名':['relationship','persona'].includes(action.kind)?'请填写对方姓名和内容':'请填写名称和内容');
         if(action.kind==='person'){await app.addDynamicPersona(name);query='';}
         else if(action.kind==='profile')await app.editDynamicPersona(action.record.id,{text});
         else if(action.kind==='module'){const id=makeId('module');await app.saveModule({id,name:field,subject:action.name,description:'',mode:'manual',fields:[{id:'value',label:field,type:'text'}],enabled:true,inject:false,archived:false},{expected:null});if(text)await app.rememberModule(id,'value',text);}
         else if(action.kind==='module-value'){let value=text;if(action.type==='number')value=Number(text);if(action.type==='boolean'){if(!['true','false'].includes(text))throw Error('开关请填写 true 或 false');value=text==='true';}await app.rememberModule(action.moduleId,action.fieldId,value);}
         else if(action.record)await app.editRecord(action.record.id,text,action.kind==='attribute'?{entity:action.name,field}:{});
-        else await app.remember(text,action.name,{category:({attribute:'entityFactChanges',relationship:'relationshipChanges',commitment:'commitmentChanges',persona:'personaChanges'})[action.kind]??action.kind,subject:action.name,field});
+        else if(['awareness','experience'].includes(action.kind))await app.remember(text,action.name,{category:'events',subject:action.name});
+        else await app.remember(text,action.name,{category:({attribute:'entityFactChanges',relationship:'relationshipChanges',commitment:'commitmentChanges',persona:'personaChanges'})[action.kind]??action.kind,subject:action.name,target:['relationship','persona'].includes(action.kind)?field:'',field});
         if(scope===action.scope&&draft?.token===action.token){closeCompose();stamp='';paint(app.state);}
       },{name:'journal-write',button});return;
     }
