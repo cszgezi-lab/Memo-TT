@@ -1292,7 +1292,8 @@ export async function recallMemoryMemo2(cards, query, settings, {
   for (const c of activeCards) {
     if (c.category !== 'awarenessChanges') continue;
     const status = String(c.status ?? c.knowledgeStatus ?? '').toLowerCase();
-    if (!['explicitly_unaware', 'mistaken'].includes(status)) continue;
+    const isUserConfirmedKnown = status === 'known' && (c.via === 'user_confirmed' || c.epistemicStatus === 'user_asserted');
+    if (!['explicitly_unaware', 'mistaken'].includes(status) && !isUserConfirmedKnown) continue;
     const who = canonical(String(c.person ?? c.subject ?? '').trim());
     if (!who || !activePeople.has(foldName(who))) continue;
     const fact = narrativeText(c.knowledge ?? c.fact ?? c.content ?? c.description).trim();
@@ -1302,18 +1303,18 @@ export async function recallMemoryMemo2(cards, query, settings, {
     const queryMatchesGuard = expansion.rareQueryTerms.some(t => !activePeople.has(t) && factFold.includes(t))
       || expansion.associatedTitles.some(t => factFold.includes(t));
     // Skip stale ancient unawareness from hundreds of floors ago unless directly relevant to current query!
-    if (warmCutoff > 0 && floor >= 0 && floor < warmCutoff && !queryMatchesGuard) continue;
+    if (!isUserConfirmedKnown && warmCutoff > 0 && floor >= 0 && floor < warmCutoff && !queryMatchesGuard) continue;
     const dedupe = `${foldName(who)}|${status}|${factFold}`;
     if (seenGuardKeys.has(dedupe)) continue;
     seenGuardKeys.add(dedupe);
-    const tag = status === 'mistaken' ? '误以为' : '明确不知情';
+    const tag = status === 'mistaken' ? '误以为' : isUserConfirmedKnown ? '已知' : '明确不知情';
     epistemicGuards.push({
       id: c.id,
       card: c,
       text: `${who}（${tag}）：${fact.slice(0, 160)}`,
       floor,
-      queryHit: queryMatchesGuard ? 1 : 0,
-      importance: c.importanceLevel ?? 3,
+      queryHit: (queryMatchesGuard ? 1 : 0) + (isUserConfirmedKnown ? 1 : 0),
+      importance: c.importanceLevel ?? (isUserConfirmedKnown ? 4 : 3),
     });
   }
   epistemicGuards.sort((a, b) => b.queryHit - a.queryHit || b.floor - a.floor || b.importance - a.importance);

@@ -891,7 +891,9 @@ export function createProductShellController({
     if (!tokenValid(token, session)) throw new Error('聊天已变化');
     const operationId = makeId('user-note'), sourceRevision = sha256(content), sourceRefs = [{ sourceId: operationId, hash: sourceRevision, version: 1 }];
     const eventId = makeId('note');
-    const output = { events: [{ id: eventId, subject: '用户补充设定', description: content, state: 'completed', epistemicStatus: 'user_asserted', perspective: 'unknown', sourceRefs }], awarenessChanges: people.split(/[,，]/).map(p=>p.trim()).filter(Boolean).map(person=>({ id: makeId('aware'), eventRef: eventId, person, knowledge: content, status: 'known', via: 'user_confirmed', learnedAt: {kind:'unknown'}, sourceRefs })), entityFactChanges: [], relationshipChanges: [], personaChanges: [], commitmentChanges: [], performanceHints: [], summaryView: [], conflicts: [], coverage: { sourceRefs, processed: sourceRefs, excluded: [], unprocessed: [] } };
+    const peopleList=[...new Set([...people.split(/[,，]/),subject,target].map(p=>String(p??'').trim()).filter(Boolean))];
+    const eventTitle=subject.trim()?`${subject.trim()} · 补充记忆`:'用户补充设定';
+    const output = { events: [{ id: eventId, title: eventTitle, subject: subject.trim()||'用户补充设定', participants: peopleList, entities: peopleList, knownBy: peopleList, description: content, state: 'completed', epistemicStatus: 'user_asserted', perspective: 'unknown', sourceRefs }], awarenessChanges: peopleList.map(person=>({ id: makeId('aware'), eventRef: eventId, person, entities: peopleList, knowledge: content, status: 'known', via: 'user_confirmed', learnedAt: {kind:'unknown'}, sourceRefs })), entityFactChanges: [], relationshipChanges: [], personaChanges: [], commitmentChanges: [], performanceHints: [], summaryView: [], conflicts: [], coverage: { sourceRefs, processed: sourceRefs, excluded: [], unprocessed: [] } };
     if(category!=='events'){
       if(!['awarenessChanges','entityFactChanges','relationshipChanges','personaChanges','commitmentChanges','performanceHints','summaryView','conflicts'].includes(category))throw new Error('未知记忆类别');
       output.events=[];output.awarenessChanges=[];

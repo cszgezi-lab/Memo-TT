@@ -887,10 +887,10 @@
 @container memo-people (max-width:720px){
   #memo-product-shell .memo-person-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
   #memo-product-shell .memo-person-card>.memo-person-avatar{height:136px}
-  #memo-product-shell .memo-person-detail-head{grid-template-columns:minmax(0,1fr);gap:14px}
+  #memo-product-shell .memo-person-detail-head{grid-template-columns:minmax(0,1fr);gap:12px}
   #memo-product-shell .memo-person-detail-stats{text-align:left}
-  #memo-product-shell .memo-person-detail-head .memo-person-avatar{width:76px;height:76px;border-radius:12px}
-  #memo-product-shell .memo-person-detail-head h4{font-size:22px}
+  #memo-product-shell .memo-person-detail-head .memo-person-avatar{width:60px;height:60px;border-radius:12px}
+  #memo-product-shell .memo-person-detail-head h4{font-size:21px}
 }
 @container memo-people (max-width:460px){
   #memo-product-shell .memo-person-grid{grid-template-columns:minmax(0,1fr)}
@@ -1106,6 +1106,8 @@
 #memo-product-shell .memo-direct-batches [data-summary-memory-batches],
 #memo-product-shell .memo-direct-batches [data-summary-persona-batches]{border:0;padding:0;background:none}
 #memo-product-shell .memo-people-compose{margin:14px 0}
+#memo-product-shell .memo-people .memo-people-compose .memo-actions button{min-height:38px;padding:6px 16px;border:1px solid #a6854a66;border-radius:7px;background:#2f222a;color:#e5d0ad}
+#memo-product-shell .memo-people .memo-people-compose [data-people-compose-save]{background:#5a2f40;border-color:#d4b47aaa;color:#faecd2;font-weight:600}
 #memo-product-shell .memo-people-merge [data-people-merge-form]{margin:12px 0}
 #memo-product-shell [data-people-compose] [hidden]{display:none!important}
 #memo-product-shell .memo-near-manual>summary,#memo-product-shell .memo-near-manual [data-home-drawer-close],
