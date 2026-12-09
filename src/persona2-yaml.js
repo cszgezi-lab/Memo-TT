@@ -844,7 +844,7 @@ function mergePositiveExamples(baseList = [], patchList = [], cap = 6, { preserv
   // so 20+ floor batches never compound into 30+ bloated examples!
   const protectedCount = Number.isInteger(authorAnchorCount) && authorAnchorCount >= 0
     ? Math.min(authorAnchorCount, base.length)
-    : (preserveBase ? Math.min(base.length, 6) : Math.min(1, base.length));
+    : (preserveBase ? Math.min(base.length, 8) : Math.min(1, base.length));
   const maxTotal = Math.max(cap, protectedCount + 3);
 
   // If a pre-existing save already bloated past maxTotal, keep author anchors + newest tail before merging
@@ -1052,7 +1052,7 @@ export function mergePersonaYamlPatch(base, patch, {
       if (nextExpr.speaking_habits && typeof nextExpr.speaking_habits === 'object' && !Array.isArray(nextExpr.speaking_habits)) {
         const speakProtected = Number.isInteger(baselineCounts?.speakingHabits)
           ? baselineCounts.speakingHabits
-          : (richBase ? 3 : 2);
+          : (richBase ? 4 : 2);
         nextExpr.speaking_habits = capDynamicMapKeys(nextExpr.speaking_habits, {
           protectedCount: speakProtected,
           maxDynamic: 4,
@@ -1102,7 +1102,7 @@ export function mergePersonaYamlPatch(base, patch, {
         });
         const canonProtected = Number.isInteger(baselineCounts?.canonAnalysis)
           ? baselineCounts.canonAnalysis
-          : (richBase ? 4 : 2);
+          : (richBase ? 5 : 2);
         out.canon_analysis = capDynamicMapKeys(mergedCanon, {
           protectedCount: canonProtected,
           maxDynamic: 3,

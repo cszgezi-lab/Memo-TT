@@ -435,9 +435,17 @@ export function createDynamicPersona({
       if (idx >= 0) {
         known++;
         const p = data.profiles[idx];
-        if (!p.deleted && stableStringify(p.bindings ?? []) !== stableStringify(item.bindings)) {
-          next ??= [...data.profiles];
-          next[idx] = { ...p, bindings: item.bindings };
+        if (!p.deleted) {
+          const bindingsChanged = stableStringify(p.bindings ?? []) !== stableStringify(item.bindings);
+          const needsBaseline = !p.baselineCounts && Boolean(item.yaml);
+          if (bindingsChanged || needsBaseline) {
+            next ??= [...data.profiles];
+            next[idx] = {
+              ...p,
+              ...(bindingsChanged ? { bindings: item.bindings } : {}),
+              ...(needsBaseline ? { baselineCounts: capturePersonaBaselineCounts(item.yaml) } : {}),
+            };
+          }
         }
         continue;
       }
@@ -683,10 +691,9 @@ export function createDynamicPersona({
         // Standard canon YAML not adopted yet: adopt it inline (0 API) and evolve it,
         // instead of re-deriving a character the author already wrote.
         let base = existing;
-        if (!base) {
-          const canonItem = (worldbook.extractAdoptableCanonCards?.(wb) ?? []).find(a => a.ownerKey === canonKey);
-          if (canonItem) base = buildCanonProfile(canonItem, roleMap);
-        }
+        const canonItem = (worldbook.extractAdoptableCanonCards?.(wb) ?? []).find(a => a.ownerKey === canonKey);
+        if (!base && canonItem) base = buildCanonProfile(canonItem, roleMap);
+        const effectiveBaselineCounts = base?.baselineCounts ?? (canonItem?.yaml ? capturePersonaBaselineCounts(canonItem.yaml) : null);
 
         if (!clips.length && (base?.yaml || !rawCanonText)) {
           return skip(`在 ${minStart}–${maxEnd} 楼中未检索到「${canonName}」的新增出场，未调用模型`);
@@ -833,7 +840,7 @@ export function createDynamicPersona({
               lockBackground: canonLocked(base),
               lockGlobal: Boolean(base.lockGlobal),
               preserveBaseline: hasRichBaseline,
-              baselineCounts: base.baselineCounts ?? null,
+              baselineCounts: effectiveBaselineCounts,
             })
           : mergePersonaYamlPatch(null, gatedYaml, { dictionary: dictionary(), tier });
 
@@ -859,6 +866,7 @@ export function createDynamicPersona({
             text: renderedText,
             bindings: bindings.length ? bindings : (base?.bindings ?? []),
             adoptedFromCanon: base?.adoptedFromCanon ?? false,
+            ...(effectiveBaselineCounts ? { baselineCounts: effectiveBaselineCounts } : {}),
             lockBackground: base?.lockBackground ?? Boolean(bindings.length),
             lockGlobal: base?.lockGlobal ?? false,
             locked: false,
@@ -1275,10 +1283,9 @@ export function createDynamicPersona({
               .filter(e => e.shieldEligible)
               .map(e => ({ book: e.book, uid: e.uid, addr: e.addr, title: e.title, rawHash: e.rawHash }));
             let base = existing;
-            if (!base) {
-              const canonItem = (worldbook.extractAdoptableCanonCards?.(wb) ?? []).find(a => a.ownerKey === canonKey);
-              if (canonItem) base = buildCanonProfile(canonItem, roleMap);
-            }
+            const canonMatch = adoptableByKey.get(canonKey) ?? null;
+            if (!base && canonMatch) base = buildCanonProfile(canonMatch, roleMap);
+            const effectiveBaselineCounts = base?.baselineCounts ?? (canonMatch?.yaml ? capturePersonaBaselineCounts(canonMatch.yaml) : null);
             if (!clips.length && (base?.yaml || !rawCanonText)) {
               resultByKey.set(canonKey, { name: canonName, status: 'skipped', tier, message: '本批无出场，已跳过（0 API）' });
               continue;
@@ -1306,6 +1313,7 @@ export function createDynamicPersona({
               hasRichBaseline,
               hasCanonAnalysis,
               hasActingArchetype,
+              baselineCounts: effectiveBaselineCounts,
             });
           }
 
@@ -1476,7 +1484,7 @@ export function createDynamicPersona({
                   lockBackground: item.lockBackground,
                   lockGlobal: item.lockGlobal,
                   preserveBaseline: item.hasRichBaseline,
-                  baselineCounts: item.base.baselineCounts ?? null,
+                  baselineCounts: item.baselineCounts ?? item.base.baselineCounts ?? null,
                 })
               : mergePersonaYamlPatch(null, gatedYaml, { dictionary: dictionary(), tier: item.tier });
             const renderedText = renderFullPersonaYaml(mergedYaml);
@@ -1507,6 +1515,7 @@ export function createDynamicPersona({
                 text: renderedText,
                 bindings: item.bindings.length ? item.bindings : (item.base?.bindings ?? []),
                 adoptedFromCanon: item.base?.adoptedFromCanon ?? false,
+                ...(item.baselineCounts ? { baselineCounts: item.baselineCounts } : {}),
                 lockBackground: item.base?.lockBackground ?? Boolean(item.bindings.length),
                 lockGlobal: item.base?.lockGlobal ?? false,
                 locked: false,
