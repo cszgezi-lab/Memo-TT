@@ -55,7 +55,7 @@ export async function collectArchiveDocuments(store,scope,check=()=>{},vectorKey
  store=losslessStore(store);const entries=new Map(),queue=[],ops=new Set(),seen=new Set();
  const add=(namespace,key,required=false)=>{if(typeof key!=='string'||key.length>600)throw fail('档案引用无效');queue.push({namespace,key,required});};
  const op=id=>{if(typeof id!=='string'||!id||ops.has(id))return;ops.add(id);add(MEMORY,keyOf('operation',id));};
- const scan=v=>{if(!v||typeof v!=='object')return;if(Array.isArray(v)){v.forEach(scan);return;}for(const[k,x]of Object.entries(v)){if(['operationId','savedOperationId','previousOperation'].includes(k))op(x);if(k==='attempts'&&Array.isArray(x))x.forEach(op);if(versionFields.has(k)&&typeof x==='string'&&x)add(WORK,workKey(scope,x),true);scan(x);}
+ const scan=(v,optionalVersions=false)=>{if(!v||typeof v!=='object')return;if(Array.isArray(v)){v.forEach(item=>scan(item,optionalVersions));return;}for(const[k,x]of Object.entries(v)){if(['operationId','savedOperationId','previousOperation'].includes(k))op(x);if(k==='attempts'&&Array.isArray(x))x.forEach(op);if(versionFields.has(k)&&typeof x==='string'&&x)add(WORK,workKey(scope,x),!(optionalVersions||/^persona-v2-/i.test(x)));if(k==='batchSnapshotId'&&typeof x==='string'&&x)add(WORK,workKey(scope,x),false);scan(x,optionalVersions||k==='legacyV1Profiles');}
   if(Number.isSafeInteger(v.startIndex)&&Number.isSafeInteger(v.endIndex))add(WORK,workKey(scope,`persona-result-${v.startIndex}-${v.endIndex}`));
   if(v.id&&Array.isArray(v.items)){for(const item of v.items)add(WORK,workKey(scope,`persona-result-${v.id}-${item.startIndex}-${item.endIndex}`));for(const p of ['persona-manual-archive-','persona-rebuild-archive-'])add(WORK,workKey(scope,p+v.id));}
  };
@@ -78,7 +78,8 @@ export async function collectArchiveDocuments(store,scope,check=()=>{},vectorKey
   if(a.namespace===MEMORY&&a.key===memoryPointer(scope)&&row.value.manifestRef)add(MEMORY,row.value.manifestRef,true);
   if(a.namespace===MEMORY&&row.value?.kind==='memory-manifest')for(const ref of row.value.chunks??[])add(MEMORY,ref.key,true);
   if(a.namespace===WORK){const name=a.key.slice(workKey(scope,'').length);if(name.startsWith('vectors-')){const decoded=await decodeVectorDocumentAsync(name,row.value);if(decoded?.kind==='shiyi-vector-index'&&decoded.version===2)for(const entry of Object.values(decoded.entries??{}))for(const part of entry.parts??[])add(WORK,workKey(scope,part.key),true);}}
-   scan(row.value);
+   const isPersonaV2=a.namespace===WORK&&((a.key===workKey(scope,'dynamic-persona')&&row.value?.engineVersion===2)||(typeof row.value?.kind==='string'&&row.value.kind.startsWith('persona2-')));
+   scan(row.value,isPersonaV2);
   }
   await yieldLocalWork({prioritized:false});
  }
@@ -274,9 +275,22 @@ export async function importMemoryArchive({archive,session,global,previewHash,ch
   const persona=await read('dynamic-persona');if(persona){
    if(persona.engineVersion===2){
     const keptBatches=(persona.batches??[]).filter(b=>b.status==='saved'&&b.endIndex<=plan.personaThrough);
-    const profiles=(persona.profiles??[]).filter(p=>p.manual||p.adoptedFromCanon||p.through==null||p.through<=plan.personaThrough).map(p=>applyPersonaCasting(p,persona.castingOverrides));
+    const removedFloor=(persona.batches??[]).filter(b=>b.status==='saved'&&b.kind==='floor_batch'&&b.endIndex>plan.personaThrough).sort((a,b)=>(a.startIndex??0)-(b.startIndex??0));
+    let baseProfiles=persona.profiles??[],baseProgress=persona.characterProgress??{};
+    if(removedFloor.length&&removedFloor[0].batchSnapshotId){
+     const snap=await read(removedFloor[0].batchSnapshotId);
+     if(Array.isArray(snap?.profiles)){
+      baseProfiles=snap.profiles;
+      if(snap.characterProgress&&typeof snap.characterProgress==='object')baseProgress=snap.characterProgress;
+     }
+    }
+    const manual=(persona.profiles??[]).filter(p=>p.manual&&!p.deleted);
+    const profiles=[
+     ...baseProfiles.filter(p=>!manual.some(m=>m.id===p.id)&&(p.manual||p.adoptedFromCanon||p.through==null||p.through<=plan.personaThrough)),
+     ...manual,
+    ].map(p=>applyPersonaCasting(p,persona.castingOverrides));
     const nextProgress={};
-    for(const [k,v] of Object.entries(persona.characterProgress??{})){
+    for(const [k,v] of Object.entries(baseProgress)){
      if(v&&Number.isInteger(v.lastProcessedFloor)&&v.lastProcessedFloor<=plan.personaThrough)nextProgress[k]=v;
     }
     await verifiedWrite(store,wp('dynamic-persona'),{...persona,engineVersion:2,profiles,characterProgress:nextProgress,batches:keptBatches,manualPlan:null,paused:true});

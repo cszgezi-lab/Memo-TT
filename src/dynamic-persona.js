@@ -319,6 +319,8 @@ export function createDynamicPersona({
   async function dropSnapshot(bound, versionId) {
     if (!versionId || typeof bound?.remove !== 'function') return;
     if (data.profiles.some(p => p.versionId === versionId)) return;
+    if ((data.batches ?? []).some(b => b.versionId === versionId || b.batchSnapshotId === versionId)) return;
+    if ((data.manualPlan?.items ?? []).some(it => it.batchSnapshotId === versionId)) return;
     try { await bound.remove(versionId); } catch { /* best effort cleanup */ }
   }
 
@@ -878,7 +880,6 @@ export function createDynamicPersona({
             endIndex: maxEnd,
             status: 'saved',
             tier,
-            versionId,
             matchedFloorsCount: matchedFloors.length,
             targetCount: mergedYaml.target_attitudes?.length ?? 0,
             updatedAt: now(),
