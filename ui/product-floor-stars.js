@@ -16,7 +16,14 @@ import { mvuContext } from '../src/product-custom-modules.js';
 import { extractStarFloorSnapshot, resolveStarredFloors } from '../src/product-starred-floors.js';
 
 function isSelfStarNode(node) {
-  return Boolean(node && node.nodeType === 1 && node.classList?.contains?.('memo-floor-star'));
+  if (!node || node.nodeType !== 1) return false;
+  const cl = node.classList;
+  return Boolean(
+    cl?.contains?.('memo-floor-star')
+    || cl?.contains?.('memo-floor-star-footer')
+    || cl?.contains?.('memo-floor-star-bottom')
+    || node.closest?.('.memo-floor-star-footer')
+  );
 }
 
 function isPureSelfMutationList(mutations) {
@@ -88,7 +95,7 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
 
   function clearMountedButtons(container) {
     if (!container?.querySelectorAll) return;
-    for (const btn of [...container.querySelectorAll('.memo-floor-star')]) {
+    for (const btn of [...container.querySelectorAll('.memo-floor-star, .memo-floor-star-footer')]) {
       btn.remove();
     }
   }
@@ -118,7 +125,10 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
   function applyButtonVisual(btn, floorIndex, isStarred) {
     const floorStr = String(floorIndex);
     const starStr = isStarred ? 'true' : 'false';
-    const glyph = isStarred ? '★' : '☆';
+    const isBottom = Boolean(btn.classList?.contains?.('memo-floor-star-bottom'));
+    const text = isBottom
+      ? (isStarred ? '★ 已标记重点' : '☆ 标记重点')
+      : (isStarred ? '★' : '☆');
     const label = isStarred
       ? `已标记第 ${floorIndex} 楼为重点（点击取消）`
       : `标记第 ${floorIndex} 楼为重点`;
@@ -127,13 +137,10 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
     if (btn.getAttribute('aria-pressed') !== starStr) btn.setAttribute('aria-pressed', starStr);
     if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
     if (btn.title !== label) btn.title = label;
-    if (btn.textContent !== glyph) btn.textContent = glyph;
+    if (btn.textContent !== text) btn.textContent = text;
   }
 
-  function createStarButton() {
-    const btn = documentRef.createElement('button');
-    btn.type = 'button';
-    btn.className = 'memo-floor-star mes_button';
+  function wireStarButton(btn) {
     btn.addEventListener('pointerdown', event => {
       event.stopPropagation();
     });
@@ -148,9 +155,15 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
       const currentlyStarred = btn.dataset.starred === 'true';
       const nextStarred = !currentlyStarred;
 
-      // 0ms optimistic visual update without waiting on async storage or full card refresh
+      // 0ms optimistic visual update across BOTH top and bottom buttons on this floor
       optimisticMap.set(floorIndex, nextStarred);
-      applyButtonVisual(btn, floorIndex, nextStarred);
+      if (mesNode?.querySelectorAll) {
+        for (const peer of mesNode.querySelectorAll('.memo-floor-star, .memo-floor-star-bottom')) {
+          applyButtonVisual(peer, floorIndex, nextStarred);
+        }
+      } else {
+        applyButtonVisual(btn, floorIndex, nextStarred);
+      }
 
       const s = app.readViewState?.() ?? app.state ?? {};
       const settings = s.settings ?? {};
@@ -176,6 +189,24 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
     return btn;
   }
 
+  function createStarButton() {
+    const btn = documentRef.createElement('button');
+    btn.type = 'button';
+    btn.className = 'memo-floor-star mes_button';
+    return wireStarButton(btn);
+  }
+
+  function createBottomStarFooter() {
+    const footer = documentRef.createElement('div');
+    footer.className = 'memo-floor-star-footer';
+    const btn = documentRef.createElement('button');
+    btn.type = 'button';
+    btn.className = 'memo-floor-star-bottom';
+    wireStarButton(btn);
+    footer.appendChild(btn);
+    return footer;
+  }
+
   function anchorStarButton(mesEl, btn) {
     const mesButtons = mesEl.querySelector?.('.mes_buttons');
     if (mesButtons) {
@@ -199,6 +230,29 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
     if (btn.parentElement !== header) {
       header.appendChild(btn);
     }
+  }
+
+  function anchorBottomStarFooter(mesEl, footer) {
+    const target = mesEl.querySelector?.('.mes_block') ?? mesEl;
+    const lastChild = target.lastElementChild ?? target.children?.[target.children.length - 1] ?? null;
+    if (footer.parentElement !== target || lastChild !== footer) {
+      target.appendChild(footer);
+    }
+  }
+
+  function resolveLatestFloorIndex(liveChat, visibleNonSystem) {
+    if (Array.isArray(liveChat) && liveChat.length > 0) {
+      for (let i = liveChat.length - 1; i >= 0; i--) {
+        const msg = liveChat[i];
+        if (msg && !msg.is_system && msg.role !== 'system') return i;
+      }
+    }
+    let maxIdx = -1;
+    for (const el of visibleNonSystem) {
+      const idx = Number(el.getAttribute?.('mesid'));
+      if (Number.isInteger(idx) && idx > maxIdx) maxIdx = idx;
+    }
+    return maxIdx;
   }
 
   function syncNow() {
@@ -229,30 +283,43 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
       el.getAttribute?.('is_system') !== 'true' && el.dataset?.isSystem !== 'true'
     );
     const tailNodes = new Set(visibleNonSystem.slice(-tailCount));
+    const latestFloorIndex = resolveLatestFloorIndex(liveChat, visibleNonSystem);
 
     for (const mesEl of allMes) {
       const floorIndex = Number(mesEl.getAttribute?.('mesid'));
       const validFloor = Number.isInteger(floorIndex) && floorIndex >= 0;
       const isHiddenSystem = mesEl.getAttribute?.('is_system') === 'true' || mesEl.dataset?.isSystem === 'true';
       const isStarred = validFloor && floorSet.has(floorIndex);
-      const shouldMount = validFloor && !isHiddenSystem && (tailNodes.has(mesEl) || isStarred);
-      const existing = mesEl.querySelector?.('.memo-floor-star');
+      const shouldMountTop = validFloor && !isHiddenSystem && (tailNodes.has(mesEl) || isStarred);
+      const existingTop = mesEl.querySelector?.('.memo-floor-star');
 
-      if (!shouldMount) {
-        if (existing) existing.remove();
-        continue;
+      if (!shouldMountTop) {
+        if (existingTop) existingTop.remove();
+      } else {
+        const btn = existingTop ?? createStarButton();
+        applyButtonVisual(btn, floorIndex, isStarred);
+        anchorStarButton(mesEl, btn);
       }
 
-      const btn = existing ?? createStarButton();
-      applyButtonVisual(btn, floorIndex, isStarred);
-      anchorStarButton(mesEl, btn);
+      // Mount bottom quick-star bar STRICTLY on the newest non-system floor (never on older floors)
+      const shouldMountBottom = validFloor && !isHiddenSystem && floorIndex === latestFloorIndex;
+      const existingFooter = mesEl.querySelector?.('.memo-floor-star-footer');
+      if (!shouldMountBottom) {
+        if (existingFooter) existingFooter.remove();
+      } else {
+        const footer = existingFooter ?? createBottomStarFooter();
+        const bottomBtn = footer.querySelector?.('.memo-floor-star-bottom') ?? footer.firstElementChild;
+        if (bottomBtn) applyButtonVisual(bottomBtn, floorIndex, isStarred);
+        anchorBottomStarFooter(mesEl, footer);
+      }
     }
   }
 
   function paint(s) {
     if (disposed) return;
     ensureChatContainer();
-    const stamp = `${s?.starRevision ?? 0}|${s?.settings?.starButtonEnabled}|${s?.settings?.starRenderTailCount}|${JSON.stringify(s?.core?.scope ?? null)}`;
+    const chatLen = Array.isArray(mvuContext(host)?.chat) ? mvuContext(host).chat.length : 0;
+    const stamp = `${s?.starRevision ?? 0}|${s?.settings?.starButtonEnabled}|${s?.settings?.starRenderTailCount}|${chatLen}|${JSON.stringify(s?.core?.scope ?? null)}`;
     if (stamp !== lastPaintStamp) {
       lastPaintStamp = stamp;
       scheduleSync();

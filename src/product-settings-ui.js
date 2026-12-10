@@ -15,7 +15,7 @@ const copy = {
   coldRecallBudgetUnits:['远期关联召回预算','默认 3500 单位。'],
   focusBudgetUnits:['重点事件优先预算','默认 2500 单位。'],
   coldRecallLimit:['远期召回条数上限','默认 8 条。'],
-  starButtonEnabled:['楼层重点标记','在聊天消息顶栏显示重点标记按钮。'],
+  starButtonEnabled:['楼层重点标记','在聊天消息顶栏与最新楼层底部显示重点标记按钮。'],
   starRenderTailCount:['楼层标记挂载尾窗楼数','仅在最近可见消息挂载标记按钮。'],
   directoryInjectionEnabled:['远期速查目录','为较早历史生成单行事件速查目录。'],
   directoryBudgetUnits:['远期速查预算','默认 1200 单位。'],
