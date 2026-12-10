@@ -333,7 +333,7 @@ async function open({enable = true, expectedRef, passive=false,rebind=false} = {
         // but never preset rules pretending to be dialogue. A retried reply is
         // excluded along with its invented or withdrawn character mentions.
         const sourceScene=recallQuery.source==='chat_source'&&sourceMessages.at(-1)?.role==='assistant'?sourceMessages.slice(0,-1):sourceMessages;
-        const sceneQuery=recallQuery.source!=='request_user'?[sourceScene.filter(m=>m.role==='assistant').at(-1)?.text??'',recallQuery.intent].join('\n'):undefined;
+        const sceneQuery=recallQuery.source!=='request_user'?[recallQuery.mainSceneProse??'',recallQuery.intent].filter(Boolean).join('\n'):undefined;
         preparation.mark('sourceMs');
         let personaInjection;
         if(!appScope.injectedPayloads.has(payload))try{personaInjection=await appScope.dynamicPersona.inject(payload,{enabled: appScope.enabled,sceneQuery,playerSpeaker:recallQuery.playerSpeaker});}catch(error){void appScope.reportError(error,{task:'persona',stage:'prepare'});}

@@ -2,7 +2,7 @@ import { clone, sha256, estimateUnits, stableStringify, withTimeout } from '../u
 import { recallMemory, recordDescription, selectRecallCardsAsync, prepareRecallIndex } from '../product-memory.js';
 import { sceneClockFromMessages } from '../temporal.js';
 import { mvuContext } from '../product-custom-modules.js';
-import { sceneRecallQuery, sceneClockForRequest, injectionTiming } from '../product-recall-packing.js';
+import { sceneRecallQuery, sceneClockForRequest, injectionTiming, nearEndInsertIndex } from '../product-recall-packing.js';
 import { injectionRequestMetadata } from '../product-injection-log.js';
 import { embeddingVectors } from '../product-vector-indexer.js';
 import { rerankDocument } from '../product-recall-policy.js';
@@ -148,7 +148,7 @@ async function inject(payload,{dossierPeople=[],dossierProfiles=[],personaInject
       if(!rewriting&&turnKey)lastTurnRecall={key:turnKey,result};
       const item = { role, content };
       // The host awaits this event before serializing this same messages array.
-      if(appScope.core.settings.injectionPosition === 'start') messages.unshift(item); else messages.splice(Math.max(0,messages.length - 1), 0, item);
+      if(appScope.core.settings.injectionPosition === 'start') messages.unshift(item); else messages.splice(nearEndInsertIndex(messages), 0, item);
       appScope.injectedPayloads.add(payload);
       appScope.state.actual = { ...result, text:content, usedUnits:estimateUnits(content), previewOnly:false, sent:false, stage:'request_prepared', preparedAt:Date.now() };
       audit('prepared',{query,text:content,result:appScope.state.actual,role,position:appScope.core.settings.injectionPosition});

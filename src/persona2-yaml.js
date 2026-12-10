@@ -716,15 +716,149 @@ function serializeYamlNode(node, indent = 0) {
   return '';
 }
 
+function truncateYamlText(text, maxChars = 0) {
+  const s = String(text ?? '').trim();
+  if (!maxChars || s.length <= maxChars) return s;
+  const lines = s.split('\n');
+  const out = [];
+  let used = 0;
+  for (const line of lines) {
+    if (used + line.length + 1 > maxChars && out.length > 0) break;
+    out.push(line);
+    used += line.length + 1;
+  }
+  return out.join('\n').trimEnd();
+}
+
+/**
+ * Render ONLY the compact dynamic evolution delta for a character whose original
+ * card/worldbook entry is ALREADY present in this prompt (`companion` mode).
+ * Never re-dumps static appearance/background/original examples/original canon_analysis!
+ */
+export function renderPersonaDeltaYaml(data, { baselineCounts = null, maxChars = 900 } = {}) {
+  if (!data || typeof data !== 'object') return '';
+  const delta = {};
+
+  if (data.character_profile?.acting_archetype) {
+    const arch = normalizeActingArchetype(data.character_profile.acting_archetype);
+    if (arch) {
+      delta.acting_archetype = {
+        ...(arch.tags?.length ? { tags: arch.tags } : {}),
+        ...(arch.flavor ? { flavor: arch.flavor } : {}),
+      };
+    }
+  }
+
+  const pickDynamicMap = (obj, protectedFallback, maxDynamic) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    const entries = Object.entries(obj);
+    const dynamic = [];
+    entries.forEach(([k, v], idx) => {
+      if (v === undefined || v === null) return;
+      const textVal = String(v).trim();
+      if (!textVal) return;
+      const isAnchor = idx < protectedFallback || CANONICAL_TRAIT_ANCHORS.has(k);
+      if (isAnchor) {
+        const mIdx = textVal.indexOf(EVOLUTION_MARKER);
+        if (mIdx >= 0) {
+          const addendum = textVal.slice(mIdx + EVOLUTION_MARKER.length).trim();
+          if (addendum) dynamic.push([k, addendum]);
+        }
+        return;
+      }
+      dynamic.push([k, v]);
+    });
+    if (!dynamic.length) return null;
+    return Object.fromEntries(dynamic.slice(-maxDynamic));
+  };
+
+  const coreDelta = pickDynamicMap(
+    data.character_profile?.core_traits,
+    Number.isInteger(baselineCounts?.coreTraits) ? baselineCounts.coreTraits : 2,
+    2,
+  );
+  if (coreDelta) delta.evolved_traits = coreDelta;
+
+  const exprDelta = {};
+  const speakRaw = data.expression_guide?.speaking_habits;
+  if (typeof speakRaw === 'string' && speakRaw.includes(EVOLUTION_MARKER)) {
+    const addendum = speakRaw.slice(speakRaw.indexOf(EVOLUTION_MARKER) + EVOLUTION_MARKER.length).trim();
+    if (addendum) exprDelta.speaking_habits = addendum;
+  } else {
+    const speakDelta = pickDynamicMap(
+      speakRaw,
+      Number.isInteger(baselineCounts?.speakingHabits) ? baselineCounts.speakingHabits : 3,
+      2,
+    );
+    if (speakDelta) exprDelta.speaking_habits = speakDelta;
+  }
+  const vmDelta = pickDynamicMap(data.expression_guide?.voice_and_mannerisms, 2, 2);
+  if (vmDelta) exprDelta.voice_and_mannerisms = vmDelta;
+
+  const exList = normalizeStringList(data.expression_guide?.positive_examples);
+  const exBase = Number.isInteger(baselineCounts?.positiveExamples) ? baselineCounts.positiveExamples : 7;
+  if (exList.length > exBase) {
+    exprDelta.positive_examples = exList.slice(exBase).slice(-2);
+  }
+  const vxList = normalizeStringList(data.expression_guide?.voice_examples);
+  const vxBase = Number.isInteger(baselineCounts?.voiceExamples) ? baselineCounts.voiceExamples : 2;
+  if (vxList.length > vxBase) {
+    exprDelta.voice_examples = vxList.slice(vxBase).slice(-2);
+  }
+  if (Object.keys(exprDelta).length) delta.expression_guide = exprDelta;
+
+  const canonDelta = pickDynamicMap(
+    data.canon_analysis,
+    Number.isInteger(baselineCounts?.canonAnalysis) ? baselineCounts.canonAnalysis : 5,
+    1,
+  );
+  if (canonDelta) delta.evolved_analysis = canonDelta;
+
+  if (!Object.keys(delta).length) {
+    // Fallback for in-place manual/evolved edits where no new dynamic keys were appended:
+    // emit only a compact expression_guide slice (never character_profile/background/canon_analysis).
+    if (data.expression_guide && typeof data.expression_guide === 'object') {
+      const compactExpr = {};
+      if (data.expression_guide.speaking_habits) {
+        compactExpr.speaking_habits = typeof data.expression_guide.speaking_habits === 'object' && !Array.isArray(data.expression_guide.speaking_habits)
+          ? Object.fromEntries(Object.entries(data.expression_guide.speaking_habits).slice(0, 2))
+          : data.expression_guide.speaking_habits;
+      }
+      if (data.expression_guide.voice_and_mannerisms) {
+        compactExpr.voice_and_mannerisms = typeof data.expression_guide.voice_and_mannerisms === 'object' && !Array.isArray(data.expression_guide.voice_and_mannerisms)
+          ? Object.fromEntries(Object.entries(data.expression_guide.voice_and_mannerisms).slice(0, 2))
+          : data.expression_guide.voice_and_mannerisms;
+      }
+      if (exList.length) compactExpr.positive_examples = exList.slice(-1);
+      if (vxList.length) compactExpr.voice_examples = vxList.slice(-1);
+      if (Object.keys(compactExpr).length) {
+        delta.expression_guide = compactExpr;
+      }
+    }
+    if (!Object.keys(delta).length) return '';
+  }
+  return truncateYamlText(serializeYamlNode(delta, 0), maxChars);
+}
+
 /**
  * Render ONLY Cabin 1 (Global Invariant YAML: `character_profile`, `expression_guide`, optional `canon_analysis`).
  * Intentionally excludes `target_attitudes` so worldbook slot replacement stays 100% Prefix KV-Cache stable.
  */
-export function renderPersonaGlobalYaml(data, { includeCanonAnalysis = true, expressionOnly = false } = {}) {
+export function renderPersonaGlobalYaml(data, { includeCanonAnalysis = true, expressionOnly = false, compact = false, maxChars = 0 } = {}) {
   if (!data || typeof data !== 'object') return '';
   const blocks = [];
   if (!expressionOnly && data.character_profile) {
-    const txt = serializeYamlNode({ character_profile: data.character_profile }, 0);
+    let profNode = data.character_profile;
+    if (compact && typeof profNode === 'object') {
+      // Compact fallback for near-end injection: omit bulky static appearance/background/relationship lore
+      profNode = {
+        ...(profNode.basic ? { basic: profNode.basic } : {}),
+        ...(profNode.acting_archetype ? { acting_archetype: profNode.acting_archetype } : {}),
+        ...(profNode.core_traits ? { core_traits: capDynamicMapKeys(profNode.core_traits, { protectedCount: 2, maxDynamic: 2 }) } : {}),
+        ...(profNode.motivation ? { motivation: profNode.motivation } : {}),
+      };
+    }
+    const txt = serializeYamlNode({ character_profile: profNode }, 0);
     if (txt) blocks.push(txt);
   } else if (expressionOnly && data.character_profile?.acting_archetype) {
     const txt = serializeYamlNode({ acting_archetype: data.character_profile.acting_archetype }, 0);
@@ -732,29 +866,30 @@ export function renderPersonaGlobalYaml(data, { includeCanonAnalysis = true, exp
   }
   if (data.expression_guide) {
     let exprNode = data.expression_guide;
-    if (expressionOnly && typeof exprNode === 'object') {
-      // Companion overlay on top of an already-present original card: keep only the
-      // concise speaking adjustments + latest 4 evolved examples/boundaries instead of
-      // re-dumping 20+ examples already inside the original worldbook entry.
+    if ((expressionOnly || compact) && typeof exprNode === 'object') {
+      const capN = compact ? 2 : 4;
       exprNode = clone(exprNode);
-      if (Array.isArray(exprNode.positive_examples) && exprNode.positive_examples.length > 4) {
-        exprNode.positive_examples = exprNode.positive_examples.slice(-4);
+      if (exprNode.speaking_habits && typeof exprNode.speaking_habits === 'object' && !Array.isArray(exprNode.speaking_habits)) {
+        exprNode.speaking_habits = capDynamicMapKeys(exprNode.speaking_habits, { protectedCount: 2, maxDynamic: 2 });
       }
-      if (Array.isArray(exprNode.voice_examples) && exprNode.voice_examples.length > 4) {
-        exprNode.voice_examples = exprNode.voice_examples.slice(-4);
+      if (Array.isArray(exprNode.positive_examples) && exprNode.positive_examples.length > capN) {
+        exprNode.positive_examples = exprNode.positive_examples.slice(-capN);
       }
-      if (Array.isArray(exprNode.boundaries) && exprNode.boundaries.length > 4) {
-        exprNode.boundaries = exprNode.boundaries.slice(-4);
+      if (Array.isArray(exprNode.voice_examples) && exprNode.voice_examples.length > capN) {
+        exprNode.voice_examples = exprNode.voice_examples.slice(-capN);
+      }
+      if (Array.isArray(exprNode.boundaries) && exprNode.boundaries.length > capN) {
+        exprNode.boundaries = exprNode.boundaries.slice(-capN);
       }
     }
     const txt = serializeYamlNode({ expression_guide: exprNode }, 0);
     if (txt) blocks.push(txt);
   }
-  if (includeCanonAnalysis && data.canon_analysis) {
+  if (includeCanonAnalysis && !compact && data.canon_analysis) {
     const txt = serializeYamlNode({ canon_analysis: data.canon_analysis }, 0);
     if (txt) blocks.push(txt);
   }
-  return blocks.join('\n\n').trim();
+  return truncateYamlText(blocks.join('\n\n').trim(), maxChars);
 }
 
 /**

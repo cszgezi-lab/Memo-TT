@@ -17,7 +17,7 @@
 import { foldName, personaIdentity } from './persona-identity.js';
 import { characterMemoryWeight } from './persona-casting.js';
 import { extractSceneSignals } from './product-recall-packing.js';
-import { renderPersonaGlobalYaml, renderTargetAttitudesBlock } from './persona2-yaml.js';
+import { renderPersonaGlobalYaml, renderPersonaDeltaYaml, renderTargetAttitudesBlock } from './persona2-yaml.js';
 
 export function buildPersonaInjection({
   profiles = [],
@@ -48,10 +48,13 @@ export function buildPersonaInjection({
   };
 
   // 1. Identify strictly ON-STAGE characters (reusing Memo 2.1 main-scene vs casual-mention filter)
-  // Strip <parallel_line> / 【平行线｜...】 off-site subplots before on-stage detection
+  // Strip <parallel_line>, 【平行线｜...】, <pending_threads>, <status_bar>, <UpdateVariable>,
+  // <summary>, <action_choices>, <think>, and RPG meta tags so off-site threads NEVER ghost on-stage!
   const mainSceneText = String(sceneQuery ?? '')
-    .replace(/<parallel_line\b[^>]*>[\s\S]*?<\/parallel_line\s*>/giu, ' ')
+    .replace(/<(parallel_line|pending_threads|mainline_status|status_bar|action_choices|UpdateVariable|JSONPatch|status_current_variable|summary|think|thinking|ooc|options|wave_plan|qj_think|kyoko_note|kyoko1_note|kyoko_director|check_report|combat_options|scene_lookahead|original_node_synopsis|wave_weather|dice_system|system_dice_pool|cultivation_forecast|breakthrough_check|dw_battle_summary|dw_battle_actor|dw_battle_actor_unknown|dw_rpg_recap)\b[^>]*>[\s\S]*?<\/\1\s*>/giu, ' ')
+    .replace(/<(?:parallel_line|pending_threads|mainline_status|status_bar|action_choices|UpdateVariable|JSONPatch|status_current_variable|summary|think|thinking|ooc|options|wave_plan|qj_think|kyoko_note|kyoko1_note|kyoko_director|check_report|combat_options|scene_lookahead|original_node_synopsis|wave_weather|dice_system|system_dice_pool|cultivation_forecast|breakthrough_check|dw_battle_summary|dw_battle_actor|dw_battle_actor_unknown|dw_rpg_recap)\b[^>]*>[\s\S]*$/giu, ' ')
     .replace(/(?:^|\n)\s*【平行线[｜|][\s\S]*$/u, ' ')
+    .replace(/^[ \t]*\[Opt\d+:[^\]\r\n]*\][^\r\n]*/gmu, ' ')
     .trim();
 
   // Merge activeProfiles & directive names into a synthetic dictionary so extractSceneSignals
@@ -135,6 +138,8 @@ export function buildPersonaInjection({
   const nearEndTargetBlocks = [...directiveOnlyBlocks];
   let targetSlicesCount = 0;
   let canonKeptCount = 0;
+  let globalCharsUsed = 0;
+  const maxTotalGlobalChars = 4500;
   const placement = new Map();
 
   for (const p of onStageProfiles) {
@@ -144,24 +149,39 @@ export function buildPersonaInjection({
     // Cabin 1 (Global YAML). Decide from what is really inside this prompt:
     //  - our cabin already sits in the worldbook slot   -> nothing more
     //  - the original card text is present, untouched    -> nothing more (it IS the profile)
-    //  - original present but the profile has evolved    -> evolved expression/analysis only
-    //    (EJS-routed or user-unshielded entries cannot be replaced, so we override on top)
-    //  - neither present                                 -> full cabin
+    //  - original present AND the profile has evolved    -> COMPACT DELTA ONLY (~300-900 chars!)
+    //    (NEVER re-dump 10,000-char appearance/background/original examples/canon_analysis!)
+    //  - neither present                                 -> compact fallback (<=1600 canon / <=2200 original)
+    //  - Hard total cap (4500 chars) prevents multi-character prompt bloat!
     let mode = 'replaced';
     if (!replacedInWb) {
       const originalIn = canonPresent(p);
       mode = originalIn ? (isPristine(p) ? 'canon' : 'companion') : 'full';
       if (mode === 'canon') canonKeptCount++;
       else {
-        const globalYaml = p.yaml
-          ? renderPersonaGlobalYaml(p.yaml, {
-              includeCanonAnalysis: p.tier !== 'T3' || Boolean(p.yaml.canon_analysis),
-              expressionOnly: mode === 'companion' && Boolean(p.yaml.expression_guide),
-            })
-          : String(p.text ?? '').trim();
-        if (globalYaml) {
-          const note = mode === 'companion' ? '（本局演进后的表现；与原设定不一致处以此为准）' : '';
-          supplementalGlobals.push(`### ${p.name}${note}\n${globalYaml}`);
+        const remainingBudget = Math.max(0, maxTotalGlobalChars - globalCharsUsed);
+        if (remainingBudget >= 180) {
+          const perCharCap = mode === 'companion'
+            ? Math.min(900, remainingBudget)
+            : Math.min(p.adoptedFromCanon ? 1600 : 2200, remainingBudget);
+          const globalYaml = p.yaml
+            ? (mode === 'companion'
+                ? renderPersonaDeltaYaml(p.yaml, {
+                    baselineCounts: p.baselineCounts ?? null,
+                    maxChars: perCharCap,
+                  })
+                : renderPersonaGlobalYaml(p.yaml, {
+                    includeCanonAnalysis: !p.adoptedFromCanon && (p.tier !== 'T3' || Boolean(p.yaml.canon_analysis)),
+                    compact: Boolean(p.adoptedFromCanon),
+                    maxChars: perCharCap,
+                  }))
+            : String(p.text ?? '').trim().slice(0, perCharCap);
+          if (globalYaml) {
+            const note = mode === 'companion' ? '（本局演进后的表现增量；原卡底设照常生效，变动处以此为准）' : '';
+            const block = `### ${p.name}${note}\n${globalYaml}`;
+            supplementalGlobals.push(block);
+            globalCharsUsed += block.length + 2;
+          }
         }
       }
     }

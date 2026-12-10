@@ -35,6 +35,7 @@ import {
   buildPersonaBatchRequest,
 } from './persona2-prompts.js';
 import { buildPersonaInjection } from './persona2-recall.js';
+import { nearEndInsertIndex } from './product-recall-packing.js';
 import { PERSONA_SOURCE_REASONS, isPristineCanonProfile, textProbes, probesPresent } from './persona2-worldbook.js';
 
 export { DYNAMIC_PERSONA_PROMPT };
@@ -2436,7 +2437,22 @@ export function createDynamicPersona({
       : Array.isArray(m?.content) ? m.content.map(part => part?.text ?? '').join('\n') : '');
     const promptText = payload.messages.map(contentText).join('\n').replace(/\r\n?/g, '\n');
     const replacedWorldbookIds = new Set([...replaced.ids].filter(id => probesPresent(promptText, textProbes(replaced.texts?.get(id) ?? ''))));
-    const canonPresent = p => probesPresent(promptText, worldbook.canonProbes?.(foldName(p.name)) ?? []);
+    // Robust canon-presence detection: checks raw worldbook probes, distinctive lines from the
+    // character's own baseline profile, AND structural YAML/header markers in promptText so
+    // entries injected via EJS, custom scripts, or @D4 worldbook slots are NEVER double-stacked!
+    const canonPresent = p => {
+      if (probesPresent(promptText, worldbook.canonProbes?.(foldName(p.name)) ?? [])) return true;
+      const profileProbes = textProbes([
+        p.yaml?.character_profile?.basic?.identify ?? '',
+        p.yaml?.character_profile?.appearance?.face ?? '',
+        p.yaml?.character_profile?.core_traits?.外在底色 ?? '',
+        p.yaml?.character_profile?.core_traits?.内在底色 ?? '',
+      ].filter(Boolean).join('\n'), 3);
+      if (probesPresent(promptText, profileProbes)) return true;
+      const escName = String(p.name ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (!escName) return false;
+      return new RegExp(`(?:character_profile|character_info)[\\s\\S]{0,240}\\bname\\s*[:：]\\s*["']?${escName}(?![\\u4e00-\\u9fffA-Za-z0-9])`, 'u').test(promptText);
+    };
     const dict = dictionary();
     const aliasText = settings().aliases ?? '';
 
@@ -2465,7 +2481,7 @@ export function createDynamicPersona({
     if (turnBlocks.length) {
       const joined = turnBlocks.join('\n\n');
       const content = worldbook.renderText ? worldbook.renderText(joined) : joined;
-      payload.messages.splice(Math.max(0, payload.messages.length - 1), 0, { role: 'system', content });
+      payload.messages.splice(nearEndInsertIndex(payload.messages), 0, { role: 'system', content });
       insertedTexts.push(content);
     }
 

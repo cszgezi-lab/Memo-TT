@@ -120,7 +120,8 @@ export function sceneRecallQuery(messages=[],sceneMessages=[],{narrativeExtracti
     const sceneContext=summaryText && tailProse
       ? `${summaryText}\n${tailProse}`
       : (summaryText || tailProse);
-    return {summaryText,sceneContext};
+    const mainSceneProse=cleanedMain.slice(-1200);
+    return {summaryText,sceneContext,mainSceneProse};
   };
   if(!trusted&&!requestTurn){
     // Even when a preset wraps the user turn, recover sceneContext from the
@@ -141,14 +142,41 @@ export function sceneRecallQuery(messages=[],sceneMessages=[],{narrativeExtracti
       });
     };
     const livePrior=!staleAnchor?sceneMessages.filter(m=>m?.role==='assistant'&&typeof m.text==='string'&&m.text.trim()).findLast(matchesLiveAssistant):null;
-    const sceneContext=livePrior?extractPriorScene(livePrior).sceneContext:'';
-    return {intent,context:'',characterContext:'',sceneContext,playerSpeaker,source};
+    const priorInfo=livePrior?extractPriorScene(livePrior):{sceneContext:'',mainSceneProse:''};
+    return {intent,context:'',characterContext:'',sceneContext:priorInfo.sceneContext,mainSceneProse:priorInfo.mainSceneProse,playerSpeaker,source};
   }
   const prior=(latest?.role==='assistant'&&!trusted?sceneMessages:sceneMessages.slice(0,-1)).filter(m=>m?.role==='assistant').at(-1);
   const continuation=/昨天|前天|上次|刚才|之前|那(?:个|些|两)|这(?:个|些)|继续|接着|帮忙|委托|答应|约定/u.test(intent);
-  const {summaryText,sceneContext}=extractPriorScene(prior);
+  const {summaryText,sceneContext,mainSceneProse}=extractPriorScene(prior);
   const context=continuation?summaryText:'';
-  return {intent,context,characterContext:'',sceneContext,playerSpeaker,source};
+  return {intent,context,characterContext:'',sceneContext,mainSceneProse,playerSpeaker,source};
+}
+
+/**
+ * Find the universal near-end insertion index right BEFORE the final real user turn
+ * (and therefore strictly ABOVE any trailing post-history system instructions such as
+ * writing-style contracts, planning blocks, output contracts, or assistant prefills).
+ * Preserves 100% Prefix KV-Cache for all preceding chat history.
+ */
+export function nearEndInsertIndex(messages=[]){
+  if(!Array.isArray(messages)||!messages.length)return 0;
+  const textOf=m=>typeof m?.content==='string'?m.content:Array.isArray(m?.content)?m.content.filter(p=>p?.type==='text').map(p=>p.text??'').join('\n'):'';
+  const isTrailingRuleMessage=(m,idx)=>{
+    if(m?.role!=='user')return true;
+    const body=textOf(m);
+    if(/<(?:output_contract|native_thinking_guidance|post_history_instructions|writing_style_contract)\b/i.test(body))return true;
+    const prev=idx>0?messages[idx-1]:null;
+    if(prev?.role==='user'){
+      const prevBody=textOf(prev).trim();
+      const ruleLines=body.split(/\r?\n/u).filter(line=>/^\s*(?:[-*•]|\d+[.)、])\s*\S/u.test(line)).length;
+      if(prevBody&&body.length>=800&&body.length>=prevBody.length*2&&ruleLines>=4)return true;
+    }
+    return false;
+  };
+  for(let i=messages.length-1;i>=0;i--){
+    if(!isTrailingRuleMessage(messages[i],i))return i;
+  }
+  return Math.max(0,messages.length-1);
 }
 
 const QUOTED_SPEECH_RE=/“[^”]{0,600}”|「[^」]{0,600}」|『[^』]{0,600}』|"[^"]{0,600}"/gu;
