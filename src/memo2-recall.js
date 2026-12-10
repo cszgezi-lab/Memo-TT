@@ -1150,12 +1150,20 @@ export async function recallMemoryMemo2(cards, query, settings, {
   const warmIds = new Set();
   let recentUsed = 0;
 
+  const compactEvolutionSteps = raw => {
+    const list = Array.isArray(raw) ? raw.map(s => String(s ?? '').trim()).filter(Boolean) : [];
+    if (list.length <= 5) return list;
+    return [list[0], ...list.slice(-4)];
+  };
+
   // Prefer newest Hot items first if Hot exceeds 65% of recentBudget, then restore chronological order
   const hotCap = Math.floor(recentBudget * 0.62);
   const hotPickedReversed = [];
   for (let i = hotCandidates.length - 1; i >= 0; i--) {
     const c = hotCandidates[i];
     const body = String(c.description || c.recallSummary || '').trim();
+    const evo = compactEvolutionSteps(c.evolutionSteps);
+    const dialogues = Array.isArray(c.focusDialogues) ? c.focusDialogues.slice(-3) : [];
     const item = {
       id: c.id,
       card: c,
@@ -1164,13 +1172,13 @@ export async function recallMemoryMemo2(cards, query, settings, {
       time: cardTimeText(c),
       location: String(c.location ?? '').trim(),
       participants: c.participants ?? [],
-      evolutionSteps: Array.isArray(c.evolutionSteps) ? c.evolutionSteps : [],
+      evolutionSteps: evo,
       body: body.length > 650 ? `${body.slice(0, 650).trimEnd()}…` : body,
-      keyDialogues: Array.isArray(c.focusDialogues) ? c.focusDialogues : [],
+      keyDialogues: dialogues,
       knownBy: extractKnownBy(c),
       infoGap: extractInfoGap(c),
     };
-    const u = estimateUnits(`${item.title}\n${item.body}\n${item.infoGap}`) + 30;
+    const u = estimateUnits(`${item.title}\n${item.body}\n${evo.join('\n')}\n${dialogues.join('\n')}\n${item.infoGap}`) + 30;
     if (recentUsed + u > hotCap && hotPickedReversed.length >= 2) break;
     hotPickedReversed.push(item);
     hotIds.add(c.id);
@@ -1269,11 +1277,14 @@ export async function recallMemoryMemo2(cards, query, settings, {
   }
   // Reserve guaranteed budget for on-stage characters' core facts BEFORE active threads
   // so 人物核心事实 is never starved when multiple long plot threads are open!
-  for (const cf of allCharFacts.slice(0, 5)) {
-    const u = estimateUnits(cf.facts.map(f => `${f.label}:${f.value}`).join('\n')) + 20;
-    if (activeUsed + u > activeStateBudget * 0.85 && chosenFacts.length >= 2) break;
-    chosenFacts.push(cf);
-    activeUsed += u;
+  // Respect settings.personaEnabled === false so MVU-heavy cards can silence character-fact overlap cleanly.
+  if (settings.personaEnabled !== false) {
+    for (const cf of allCharFacts.slice(0, 5)) {
+      const u = estimateUnits(cf.facts.map(f => `${f.label}:${f.value}`).join('\n')) + 20;
+      if (activeUsed + u > activeStateBudget * 0.85 && chosenFacts.length >= 2) break;
+      chosenFacts.push(cf);
+      activeUsed += u;
+    }
   }
   let threadUsed = 0;
   const threadCap = Math.max(Math.floor(activeStateBudget * 0.35), activeStateBudget - activeUsed);
@@ -1358,6 +1369,9 @@ export async function recallMemoryMemo2(cards, query, settings, {
   let focusUsed = 0;
   for (const hit of focusHits) {
     const c = hit.card;
+    const rawFocusBody = String(c.description ?? '').trim();
+    const evo = compactEvolutionSteps(c.evolutionSteps);
+    const dialogues = Array.isArray(c.focusDialogues) ? c.focusDialogues.slice(-4) : [];
     const item = {
       id: c.id,
       card: c,
@@ -1366,14 +1380,14 @@ export async function recallMemoryMemo2(cards, query, settings, {
       time: cardTimeText(c),
       location: String(c.location ?? '').trim(),
       participants: c.participants ?? [],
-      evolutionSteps: Array.isArray(c.evolutionSteps) ? c.evolutionSteps : [],
-      body: c.description ?? '',
-      keyDialogues: c.focusDialogues ?? [],
+      evolutionSteps: evo,
+      body: rawFocusBody.length > 900 ? `${rawFocusBody.slice(0, 900).trimEnd()}…` : rawFocusBody,
+      keyDialogues: dialogues,
       knownBy: extractKnownBy(c),
       infoGap: extractInfoGap(c),
-      aftermath: c.aftermath ?? '',
+      aftermath: String(c.aftermath ?? '').slice(0, 320),
     };
-    const u = estimateUnits(`${item.title}\n${item.body}\n${item.keyDialogues.join('\n')}\n${item.aftermath}`) + 40;
+    const u = estimateUnits(`${item.title}\n${item.body}\n${evo.join('\n')}\n${dialogues.join('\n')}\n${item.aftermath}`) + 40;
     if (focusUsed + u > focusBudget && chosenFocus.length >= 1) break;
     chosenFocus.push(item);
     focusUsed += u;
@@ -1384,6 +1398,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
   for (const hit of coldHits) {
     const c = hit.card;
     const rawBody = String(c.description ?? c.text ?? c.content ?? c.recallSummary ?? '').trim();
+    const evo = compactEvolutionSteps(c.evolutionSteps);
     const item = {
       id: c.id,
       card: c,
@@ -1392,14 +1407,14 @@ export async function recallMemoryMemo2(cards, query, settings, {
       time: cardTimeText(c),
       location: String(c.location ?? '').trim(),
       participants: c.participants ?? [],
-      evolutionSteps: Array.isArray(c.evolutionSteps) ? c.evolutionSteps : [],
+      evolutionSteps: evo,
       body: rawBody.length > 620 ? `${rawBody.slice(0, 620).trimEnd()}…` : rawBody,
       knownBy: extractKnownBy(c),
       infoGap: extractInfoGap(c),
       score: hit.score,
       reasons: hit.reasons,
     };
-    const u = estimateUnits(`${item.title}\n${item.body}\n${item.infoGap}`) + 30;
+    const u = estimateUnits(`${item.title}\n${item.body}\n${evo.join('\n')}\n${item.infoGap}`) + 30;
     if (coldUsed + u > coldBudget && chosenCold.length >= 2) break;
     chosenCold.push(item);
     coldUsed += u;

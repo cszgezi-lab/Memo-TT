@@ -332,11 +332,10 @@ async function open({enable = true, expectedRef, passive=false,rebind=false} = {
         // Persona selection still needs present actors from the recent scene,
         // but never preset rules pretending to be dialogue. A retried reply is
         // excluded along with its invented or withdrawn character mentions.
-        const sourceScene=recallQuery.source==='chat_source'&&sourceMessages.at(-1)?.role==='assistant'?sourceMessages.slice(0,-1):sourceMessages;
-        const sceneQuery=recallQuery.source!=='request_user'?[recallQuery.mainSceneProse??'',recallQuery.intent].filter(Boolean).join('\n'):undefined;
+        const sceneQuery=recallQuery.mainSceneProse?[recallQuery.mainSceneProse,recallQuery.intent].filter(Boolean).join('\n'):undefined;
         preparation.mark('sourceMs');
         let personaInjection;
-        if(!appScope.injectedPayloads.has(payload))try{personaInjection=await appScope.dynamicPersona.inject(payload,{enabled: appScope.enabled,sceneQuery,playerSpeaker:recallQuery.playerSpeaker});}catch(error){void appScope.reportError(error,{task:'persona',stage:'prepare'});}
+        if(!appScope.injectedPayloads.has(payload))try{personaInjection=await appScope.dynamicPersona.inject(payload,{enabled: appScope.enabled,sceneQuery,playerSpeaker:recallQuery.playerSpeaker,anchorIndex:recallQuery.realUserIndex});}catch(error){void appScope.reportError(error,{task:'persona',stage:'prepare'});}
         preparation.mark('personaMs');
         if(requestEpoch!==appScope.epoch){await appScope.personaWorldbook.finalize(payload,[]);return;}
         await appScope.inject(payload,{dossierPeople:personaInjection?.people??[],dossierProfiles:personaInjection?.profiles??[],personaInjection,preparation,recallQuery,sceneMessages:sourceMessages,rewriting:Boolean(rewrite)});

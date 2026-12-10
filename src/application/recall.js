@@ -2,7 +2,7 @@ import { clone, sha256, estimateUnits, stableStringify, withTimeout } from '../u
 import { recallMemory, recordDescription, selectRecallCardsAsync, prepareRecallIndex } from '../product-memory.js';
 import { sceneClockFromMessages } from '../temporal.js';
 import { mvuContext } from '../product-custom-modules.js';
-import { sceneRecallQuery, sceneClockForRequest, injectionTiming, nearEndInsertIndex } from '../product-recall-packing.js';
+import { sceneRecallQuery, sceneClockForRequest, injectionTiming, resolveInjectionIndex } from '../product-recall-packing.js';
 import { injectionRequestMetadata } from '../product-injection-log.js';
 import { embeddingVectors } from '../product-vector-indexer.js';
 import { rerankDocument } from '../product-recall-policy.js';
@@ -147,8 +147,13 @@ async function inject(payload,{dossierPeople=[],dossierProfiles=[],personaInject
       if(!content){audit('empty',{query,result});return;}
       if(!rewriting&&turnKey)lastTurnRecall={key:turnKey,result};
       const item = { role, content };
-      // The host awaits this event before serializing this same messages array.
-      if(appScope.core.settings.injectionPosition === 'start') messages.unshift(item); else messages.splice(nearEndInsertIndex(messages), 0, item);
+      // Idempotent guard: never double-inject if the host shallow-cloned `payload` around the same `messages` array.
+      const alreadyInjected = messages.some(m => m?.role === role && m?.content === content);
+      if (!alreadyInjected) {
+        // The host awaits this event before serializing this same messages array.
+        const insertAt = resolveInjectionIndex(messages, appScope.core.settings.injectionPosition, { anchorIndex: recallQuery.realUserIndex });
+        messages.splice(insertAt, 0, item);
+      }
       appScope.injectedPayloads.add(payload);
       appScope.state.actual = { ...result, text:content, usedUnits:estimateUnits(content), previewOnly:false, sent:false, stage:'request_prepared', preparedAt:Date.now() };
       audit('prepared',{query,text:content,result:appScope.state.actual,role,position:appScope.core.settings.injectionPosition});

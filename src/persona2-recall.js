@@ -108,12 +108,14 @@ export function buildPersonaInjection({
     return 3;
   };
 
-  // 2. Rank on-stage profiles (weight >= 3, explicit userDirectives, or active evolved weight >= 2 guest/original), cap at maxOnStage
+  // 2. Rank on-stage profiles (weight >= 3, explicit userDirectives, or active evolved weight >= 2 guest/original), cap at maxOnStage.
+  // Never inject the player's own legacy profile unless the player explicitly attached `userDirectives` to it.
   const onStageProfiles = activeProfiles
     .filter(p => {
       const k = foldName(p.name);
       if (!onStageKeys.has(k)) return false;
       const hasDir = (p.userDirectives?.length ?? 0) > 0 || (directiveOverrides?.[k]?.length ?? 0) > 0;
+      if (playerKey && k === playerKey && !hasDir) return false;
       const w = weightOf(p.name);
       const isEvolvedGuest = w >= 2 && Boolean(p.evolvedAt || p.manual || !p.adoptedFromCanon);
       return w >= 3 || hasDir || isEvolvedGuest;
@@ -141,6 +143,9 @@ export function buildPersonaInjection({
   let globalCharsUsed = 0;
   const maxTotalGlobalChars = 4500;
   const placement = new Map();
+
+  const maxNearEndChars = 2400;
+  let nearEndCharsUsed = nearEndTargetBlocks.reduce((sum, b) => sum + b.length + 1, 0);
 
   for (const p of onStageProfiles) {
     const pKey = foldName(p.name);
@@ -208,7 +213,13 @@ export function buildPersonaInjection({
       multiPerson,
       userDirectives: directives,
     });
-    if (targetBlock) nearEndTargetBlocks.push(targetBlock);
+    if (targetBlock) {
+      const hasExplicitDirectives = (directives ?? []).some(s => String(s ?? '').trim());
+      if (hasExplicitDirectives || nearEndCharsUsed + targetBlock.length <= maxNearEndChars) {
+        nearEndTargetBlocks.push(targetBlock);
+        nearEndCharsUsed += targetBlock.length + 1;
+      }
+    }
   }
 
   const globalBlockText = supplementalGlobals.length

@@ -3,7 +3,7 @@ import { PRODUCT_SETTING_REGISTRY as registry } from './product-settings.js';
 export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const button = (action, label, primary = false) => `<button type="button" data-action="${action}" ${primary ? 'class="memo-primary"' : ''}>${label}</button>`;
 export const field = (label, input) => `<label class="memo-field"><span>${label}</span>${input}</label>`;
-const names = { base:'自动补接口路径', exact:'完整地址（不补路径）', none:'无需 Key', bearer:'标准 Key（默认）', 'api-key':'x-api-key（服务商要求时）', inherit:'沿用记录偏好', ask_manual:'手动总结时填写', ask_every:'每次总结前填写', disabled:'关闭', broadcast:'各类别均衡召回', leader_only:'仅指定通道', original:'原创', fanfiction:'同人', system:'系统', user:'用户', start:'请求开头', before_last:'最后一条消息前' };
+const names = { base:'自动补接口路径', exact:'完整地址（不补路径）', none:'无需 Key', bearer:'标准 Key（默认）', 'api-key':'x-api-key（服务商要求时）', inherit:'沿用记录偏好', ask_manual:'手动总结时填写', ask_every:'每次总结前填写', disabled:'关闭', broadcast:'各类别均衡召回', leader_only:'仅指定通道', original:'原创', fanfiction:'同人', system:'系统', user:'用户', start:'系统资料区（请求开头）', depth_4:'近 4 条对话前（类 @D4 世界书位）', before_last:'本轮输入前（文风协议之上，省缓存 · 推荐）' };
 const copy = {
   memo2Enabled:['事件式记忆整理','按事件归档与覆盖式演进，自动维护知情人、关系演变与长期伏笔。'],
   memo2YamlOutput:['结构化记忆注入','按近期事件、关系演变、长期伏笔与远期关联分块注入。'],
@@ -59,7 +59,7 @@ const copy = {
   performanceEnabled:['注入演绎提示','使用有记录依据的变化，不编造内心。'],
   dialogueEnabled:['注入关键对话','仍重要的台词随相关人物带入；历史台词按需使用，不要求复读。'],
   journalEnabled:['注入角色心迹','当前阶段随人物带入，私密心迹不赋予他人知情；过去阶段在回顾时调用。'],
-  injectionPosition:['记忆放置位置',''], injectionRole:['记忆消息角色',''],
+  injectionPosition:['记忆注入位置','默认自动避开尾部输出/文风协议，也可前移至类 @D4 对话前或系统资料区。'], injectionRole:['记忆消息角色',''],
   vectorEnabled:['向量检索','按语义寻找记忆；需要配置向量 API。'],
   vectorAutoUpdate:['后台更新索引','启用向量后，记忆变化会自动调用向量 API 补建索引，不等待发送聊天时才处理。'],
   rerankEnabled:['重排筛选','再次比较候选记忆的相关性；需要配置重排 API。'],
@@ -133,7 +133,7 @@ export function settingsSection(kind) {
   if (kind === 'memo2') return card('Memo 2.0 架构与三层宽裕预算',fields(['memo2Enabled','memo2YamlOutput','autoStripRpgBlocks','starButtonEnabled','directoryInjectionEnabled'])+'<div class="memo-grid">'+fields(['starRenderTailCount','directoryBudgetUnits','hotWindowFloors','warmWindowFloors','recentBudgetUnits','activeStateBudgetUnits','coldRecallBudgetUnits','focusBudgetUnits','coldRecallLimit'])+'</div><p class="memo-help">默认总预算约 13,500–16,000 单位（按次计费宽裕配置，不压缩丢细节）。旧版 1.x 记忆档案无需重跑即可自动分层召回并生成大事记速查表。</p>');
   if (kind === 'recording') return card('共同记录偏好',fields(['summaryCurrentOnly','recordingRules','focusMode'])+'<p class="memo-help">正常游戏只需配置 API 与自动楼层规则。下方校对不是必需，开启会增加请求与等待；已有选择不会因升级改变。</p>'+advanced('可选校对（额外调用）',['summaryReviewEnabled','summaryStaged','autoMergeEnabled','autoQualityEnabled','qualityBatchRecords'])+button('per-call-mode','使用单次主总结（关闭额外校对）')+'<p class="memo-help">双次复核：每批两次；分工总结：每批两次；自动校对与合并还会按候选追加请求。双次模式超过预算会提示调整，不暗中拆批。</p>'+advanced('总结高级设置',['messageCount','inputBudgetUnits','outputBudgetUnits','excludedTags','summaryBatchSize']));
   if (kind === 'automatic') return card('自动总结',setting('autoSummaryEnabled').replace('<input','<input disabled')+fields(['autoSummaryEvery','autoKeepRecent'])+field('当前聊天从哪楼起算','<input data-auto-start type="number" min="0" value="1">')+'<p class="memo-help">新聊天默认从第 1 楼；需要包含开场白可填 0。老聊天会接着已连续总结的楼层处理。改起点只改变后续处理范围，不伪造此前的总结。</p><div class="memo-packet" data-auto-progress role="status"></div><div class="memo-actions"><button type="button" data-action="auto-save">保存自动设置</button></div><div class="memo-actions"><button type="button" data-action="auto-start">启用自动</button><button type="button" data-action="auto-pause">暂停自动</button><button type="button" data-action="auto-process">处理下一批</button></div>');
-  if (kind === 'injection') return card('注入内容',fields(['injectionEnabled','retrievalLimit','retrievalBudgetUnits','starButtonEnabled','directoryInjectionEnabled','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','skillEvidenceEnabled'])+'<div hidden data-injection-internals>'+fields(['injectionPosition','injectionRole','injectionLogEnabled'])+'</div>');
+  if (kind === 'injection') return card('注入内容',fields(['injectionEnabled','injectionPosition','retrievalLimit','retrievalBudgetUnits','starButtonEnabled','directoryInjectionEnabled','timeProtection','personaEnabled','performanceEnabled','dialogueEnabled','journalEnabled','skillEvidenceEnabled'])+'<div hidden data-injection-internals>'+fields(['injectionRole','injectionLogEnabled'])+'</div>');
   if (kind === 'vectors') return card('向量索引',fields(keys));
   if (kind === 'retrieval') return card('召回策略', fields(['rerankEnabled','retrievalCandidateLimit','rerankMaxCandidates']) + advanced('标签辅助召回',['tagRecallEnabled','tagCandidateLimit']) + advanced('关键词与融合',['bm25K1','bm25B','vectorWeight','fusionLocalWeight','fusionRankConstant']) + advanced('分类检索',['distributedEnabled','distributedStrategy','distributedChannel']) + advanced('超时保护',['retrievalTimeoutMs','vectorTimeoutMs','rerankTimeoutMs']));
   if(kind==='dictionary')return card('字典设置',fields(keys));

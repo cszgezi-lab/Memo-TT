@@ -116,7 +116,7 @@ const DEFINITIONS = [
 
   { key: 'injectionEnabled', label: '自动注入', defaultValue: true, type: 'boolean', consumers: ['ProductShellController.injectionStatus'] },
   { key: 'injectionLogEnabled', label: '保存注入日志', defaultValue: true, type: 'boolean', consumers: ['ProductApplication.inject'] },
-  { key: 'injectionPosition', label: '注入位置', defaultValue: 'before_last', type: 'enum', values: ['start','before_last'], consumers: ['ProductApplication.inject'] },
+  { key: 'injectionPosition', label: '注入位置', defaultValue: 'before_last', type: 'enum', values: ['before_last','depth_4','start'], consumers: ['ProductApplication.inject'] },
   { key: 'injectionRole', label: '注入角色', defaultValue: 'system', type: 'enum', values: ['system','user'], consumers: ['ProductApplication.inject'] },
   { key: 'recordingRules', label: '长期记录偏好', defaultValue: '保存有来源的事实和细节；区分计划与完成、事实与推测；记录时间、知情范围和人物变化。', type: 'string', maxLength: 24000, consumers: ['ProductShellController.createBatch'] },
   { key: 'assistantFollowSummary', label: '配置助手使用总结连接', defaultValue: true, type: 'boolean', consumers: ['ProductApplication.assistant'] },

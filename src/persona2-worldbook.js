@@ -434,8 +434,12 @@ export function createPersonaWorldbook({ host = globalThis, check = () => {}, co
         if (sha256(String(entry.content ?? '')) !== safeMeta.rawHash) continue;
 
         if (!renderedByProfile.has(profile.id)) {
+          // Bound replacement length so legacy pre-v2.4.6 saves can never inflate a 6k worldbook entry to 14k+
+          const origLen = String(entry.content ?? '').length;
+          const wbCap = Math.max(origLen + 1200, 6500);
           const globalText = renderPersonaGlobalYaml(profile.yaml, {
             includeCanonAnalysis: profile.tier !== 'T3' || Boolean(profile.yaml?.canon_analysis),
+            maxChars: wbCap,
           });
           renderedByProfile.set(profile.id, globalText ? renderText(globalText) : '');
         }

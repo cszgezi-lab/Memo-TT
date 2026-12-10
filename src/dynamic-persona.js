@@ -2409,7 +2409,7 @@ export function createDynamicPersona({
   /**
    * Stage 2 KV-Cache-Safe On-Stage Precision Injection (`CHAT_COMPLETION_SETTINGS_READY`).
    */
-  async function inject(payload, { enabled = true, sceneQuery, playerSpeaker = '' } = {}) {
+  async function inject(payload, { enabled = true, sceneQuery, playerSpeaker = '', anchorIndex = -1 } = {}) {
     if (!Array.isArray(payload?.messages)) return;
     if (!enabled || !settings().dynamicPersonaEnabled) {
       worldbook?.resetTurnState?.();
@@ -2420,9 +2420,19 @@ export function createDynamicPersona({
     if (bound !== currentWorkspace || !bound?.isCurrent()) return;
 
     const available = profiles();
-    const query = typeof sceneQuery === 'string'
-      ? sceneQuery
-      : payload.messages.filter(m => m.role !== 'system').slice(-4).map(m => String(m.content ?? '')).join('\n');
+    const contentText = m => (typeof m?.content === 'string'
+      ? m.content
+      : Array.isArray(m?.content) ? m.content.map(part => part?.text ?? '').join('\n') : '');
+    let query;
+    if (typeof sceneQuery === 'string') {
+      query = sceneQuery;
+    } else {
+      // Never look 2-3 scenes back (`.slice(-4)`): inspect ONLY the latest 1 assistant turn + latest 1 user turn!
+      const nonSys = payload.messages.filter(m => m.role !== 'system');
+      const lastAssist = nonSys.filter(m => m.role === 'assistant').at(-1);
+      const lastUser = nonSys.filter(m => m.role === 'user').at(-1);
+      query = [lastAssist ? contentText(lastAssist) : '', lastUser ? contentText(lastUser) : ''].filter(Boolean).join('\n');
+    }
 
     // Replacement flags are turn-scoped: consume them now so a later turn without
     // WORLDINFO_ENTRIES_LOADED can never inherit them.
@@ -2432,26 +2442,26 @@ export function createDynamicPersona({
     // Decide from the assembled prompt itself. A replaced entry only counts if its
     // keyword actually fired; an EJS-routed or unshielded original counts wherever
     // it landed. This prevents both "nothing injected" and "same persona twice".
-    const contentText = m => (typeof m?.content === 'string'
-      ? m.content
-      : Array.isArray(m?.content) ? m.content.map(part => part?.text ?? '').join('\n') : '');
     const promptText = payload.messages.map(contentText).join('\n').replace(/\r\n?/g, '\n');
     const replacedWorldbookIds = new Set([...replaced.ids].filter(id => probesPresent(promptText, textProbes(replaced.texts?.get(id) ?? ''))));
-    // Robust canon-presence detection: checks raw worldbook probes, distinctive lines from the
-    // character's own baseline profile, AND structural YAML/header markers in promptText so
-    // entries injected via EJS, custom scripts, or @D4 worldbook slots are NEVER double-stacked!
+    // Robust canon-presence detection: checks raw worldbook probes, distinctive baseline lines
+    // (stripped of any dynamic `；本局微调：` suffix so evolved fields still match original cards!),
+    // locked background lines, AND structural YAML/header markers in promptText so entries injected
+    // via EJS, custom scripts, or @D4 worldbook slots are NEVER double-stacked!
+    const stripEvol = s => String(s ?? '').split('；本局微调：')[0].trim();
     const canonPresent = p => {
       if (probesPresent(promptText, worldbook.canonProbes?.(foldName(p.name)) ?? [])) return true;
       const profileProbes = textProbes([
-        p.yaml?.character_profile?.basic?.identify ?? '',
-        p.yaml?.character_profile?.appearance?.face ?? '',
-        p.yaml?.character_profile?.core_traits?.外在底色 ?? '',
-        p.yaml?.character_profile?.core_traits?.内在底色 ?? '',
-      ].filter(Boolean).join('\n'), 3);
+        stripEvol(p.yaml?.character_profile?.basic?.identify),
+        stripEvol(p.yaml?.character_profile?.appearance?.face),
+        stripEvol(p.yaml?.character_profile?.background),
+        stripEvol(p.yaml?.character_profile?.core_traits?.外在底色),
+        stripEvol(p.yaml?.character_profile?.core_traits?.内在底色),
+      ].filter(Boolean).join('\n'), 4);
       if (probesPresent(promptText, profileProbes)) return true;
       const escName = String(p.name ?? '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       if (!escName) return false;
-      return new RegExp(`(?:character_profile|character_info)[\\s\\S]{0,240}\\bname\\s*[:：]\\s*["']?${escName}(?![\\u4e00-\\u9fffA-Za-z0-9])`, 'u').test(promptText);
+      return new RegExp(`(?:character_profile|character_info|人物档案|角色档案|\\[人物\\]|【人物】)[\\s\\S]{0,260}(?:\\bname|姓名|角色名)\\s*[:：]\\s*["']?${escName}(?![\\u4e00-\\u9fffA-Za-z0-9])`, 'u').test(promptText);
     };
     const dict = dictionary();
     const aliasText = settings().aliases ?? '';
@@ -2474,14 +2484,17 @@ export function createDynamicPersona({
 
     const insertedTexts = [];
     // Everything here depends on who is on stage this turn, so it goes to the
-    // near-end slot: a varying block placed before the chat history would
-    // invalidate the provider's prefix cache for the whole history every time
-    // the cast changes. Stable per-character text lives in the worldbook slot.
+    // near-end slot (strictly above `<output_contract>` / post-history rules):
+    // a varying block placed before the chat history would invalidate the
+    // provider's prefix cache for the whole history every time the cast changes.
     const turnBlocks = [packed.globalBlockText, packed.nearEndText].filter(Boolean);
     if (turnBlocks.length) {
       const joined = turnBlocks.join('\n\n');
       const content = worldbook.renderText ? worldbook.renderText(joined) : joined;
-      payload.messages.splice(nearEndInsertIndex(payload.messages), 0, { role: 'system', content });
+      const alreadyInserted = payload.messages.some(m => m?.role === 'system' && m?.content === content);
+      if (!alreadyInserted) {
+        payload.messages.splice(nearEndInsertIndex(payload.messages, { anchorIndex }), 0, { role: 'system', content });
+      }
       insertedTexts.push(content);
     }
 

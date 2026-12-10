@@ -143,40 +143,92 @@ export function sceneRecallQuery(messages=[],sceneMessages=[],{narrativeExtracti
     };
     const livePrior=!staleAnchor?sceneMessages.filter(m=>m?.role==='assistant'&&typeof m.text==='string'&&m.text.trim()).findLast(matchesLiveAssistant):null;
     const priorInfo=livePrior?extractPriorScene(livePrior):{sceneContext:'',mainSceneProse:''};
-    return {intent,context:'',characterContext:'',sceneContext:priorInfo.sceneContext,mainSceneProse:priorInfo.mainSceneProse,playerSpeaker,source};
+    return {intent,context:'',characterContext:'',sceneContext:priorInfo.sceneContext,mainSceneProse:priorInfo.mainSceneProse,playerSpeaker,source,realUserIndex:-1};
   }
   const prior=(latest?.role==='assistant'&&!trusted?sceneMessages:sceneMessages.slice(0,-1)).filter(m=>m?.role==='assistant').at(-1);
   const continuation=/昨天|前天|上次|刚才|之前|那(?:个|些|两)|这(?:个|些)|继续|接着|帮忙|委托|答应|约定/u.test(intent);
   const {summaryText,sceneContext,mainSceneProse}=extractPriorScene(prior);
   const context=continuation?summaryText:'';
-  return {intent,context,characterContext:'',sceneContext,mainSceneProse,playerSpeaker,source};
+  return {intent,context,characterContext:'',sceneContext,mainSceneProse,playerSpeaker,source,realUserIndex:trusted?rawAt:(requestTurn?messages.length-2:-1)};
 }
+
+const CONTRACT_RULE_RE=/<(?:output_contract|native_thinking_guidance|post_history_instructions|writing_style_contract|system_instructions|jailbreak)\b|【输出协议】|输出协议\s*[:：]/i;
+const MEMO_OWN_BLOCK_RE=/【在场角色(?:动态 YAML 档案|互动表现与分寸)】|(?:^|\n)(?:近期事件|阶段脉络|远期速查|重点精记|关系演变)\s*:/u;
 
 /**
  * Find the universal near-end insertion index right BEFORE the final real user turn
- * (and therefore strictly ABOVE any trailing post-history system instructions such as
- * writing-style contracts, planning blocks, output contracts, or assistant prefills).
+ * (and strictly ABOVE any Depth-0 or Depth-1 post-history rules such as `<output_contract>`,
+ * `<native_thinking_guidance>`, `<post_history_instructions>`, trailing user-role
+ * continuation/jailbreak wrappers, or assistant prefills).
  * Preserves 100% Prefix KV-Cache for all preceding chat history.
  */
-export function nearEndInsertIndex(messages=[]){
+export function nearEndInsertIndex(messages=[],{anchorIndex=-1}={}){
   if(!Array.isArray(messages)||!messages.length)return 0;
   const textOf=m=>typeof m?.content==='string'?m.content:Array.isArray(m?.content)?m.content.filter(p=>p?.type==='text').map(p=>p.text??'').join('\n'):'';
-  const isTrailingRuleMessage=(m,idx)=>{
-    if(m?.role!=='user')return true;
-    const body=textOf(m);
-    if(/<(?:output_contract|native_thinking_guidance|post_history_instructions|writing_style_contract)\b/i.test(body))return true;
-    const prev=idx>0?messages[idx-1]:null;
-    if(prev?.role==='user'){
-      const prevBody=textOf(prev).trim();
-      const ruleLines=body.split(/\r?\n/u).filter(line=>/^\s*(?:[-*•]|\d+[.)、])\s*\S/u.test(line)).length;
-      if(prevBody&&body.length>=800&&body.length>=prevBody.length*2&&ruleLines>=4)return true;
+  let idx=-1;
+  if(Number.isInteger(anchorIndex)&&anchorIndex>=0&&anchorIndex<messages.length){
+    idx=anchorIndex;
+  }else{
+    const hasPriorRealUser=beforeIdx=>{
+      for(let j=beforeIdx-1;j>=0;j--){
+        if(messages[j]?.role==='user'&&!CONTRACT_RULE_RE.test(textOf(messages[j])))return true;
+      }
+      return false;
+    };
+    const isTrailingRuleMessage=(m,i)=>{
+      if(m?.role!=='user')return true;
+      const body=textOf(m);
+      if(CONTRACT_RULE_RE.test(body))return true;
+      const prev=i>0?messages[i-1]:null;
+      // Short user-role continuation/jailbreak sitting AFTER a system output_contract block
+      if(prev?.role==='system'&&CONTRACT_RULE_RE.test(textOf(prev))&&hasPriorRealUser(i))return true;
+      if(prev?.role==='user'){
+        const prevBody=textOf(prev).trim();
+        const ruleLines=body.split(/\r?\n/u).filter(line=>/^\s*(?:[-*•]|\d+[.)、])\s*\S/u.test(line)).length;
+        if(prevBody&&body.length>=800&&body.length>=prevBody.length*2&&ruleLines>=4)return true;
+      }
+      return false;
+    };
+    for(let i=messages.length-1;i>=0;i--){
+      if(!isTrailingRuleMessage(messages[i],i)){idx=i;break;}
     }
-    return false;
-  };
-  for(let i=messages.length-1;i>=0;i--){
-    if(!isTrailingRuleMessage(messages[i],i))return i;
+    if(idx<0)idx=Math.max(0,messages.length-1);
   }
-  return Math.max(0,messages.length-1);
+  // If a Depth-1 post-history contract sits directly ABOVE the final user turn, step above it too.
+  while(idx>0){
+    const prev=messages[idx-1];
+    if(prev?.role!=='system')break;
+    const prevText=textOf(prev);
+    if(MEMO_OWN_BLOCK_RE.test(prevText)||!CONTRACT_RULE_RE.test(prevText))break;
+    idx--;
+  }
+  return idx;
+}
+
+/**
+ * Resolve Memo memory injection index for user-configured position:
+ * - 'start': top of prompt (index 0, system reference zone)
+ * - 'depth_4': 4 dialogue messages before the current user turn (worldbook @D4 zone)
+ * - 'before_last' (default): right before the current real user turn, strictly above `<output_contract>`
+ */
+export function resolveInjectionIndex(messages=[],position='before_last',{anchorIndex=-1}={}){
+  if(!Array.isArray(messages)||!messages.length)return 0;
+  if(position==='start')return 0;
+  const nearEnd=nearEndInsertIndex(messages,{anchorIndex});
+  if(position==='depth_4'){
+    let turns=0;
+    let cursor=nearEnd;
+    for(let i=nearEnd-1;i>=0;i--){
+      const role=messages[i]?.role;
+      if(role==='user'||role==='assistant'){
+        turns++;
+        cursor=i;
+        if(turns>=4)break;
+      }
+    }
+    return cursor;
+  }
+  return nearEnd;
 }
 
 const QUOTED_SPEECH_RE=/“[^”]{0,600}”|「[^」]{0,600}」|『[^』]{0,600}』|"[^"]{0,600}"/gu;
@@ -200,11 +252,13 @@ export function extractSceneSignals(sceneContext='',dictionary={},dossierPeople=
     const nonPeople=entries.filter(e=>e.kind!=='人物');
     // Detect on-stage actors strictly outside quoted speech so "角色甲说：'别提角色乙'"
     // identifies 角色甲 as present and keeps 角色乙 out of presentPeople.
-    // Exclude reporting/memory/past/absent narrative contexts ("想起当年角色丙",
-    // "提到角色乙的下落") while accepting any live action/dialogue subject ("角色甲握住佩剑").
+    // Exclude reporting/memory/past/absent/distant narrative contexts ("想起当年角色丙",
+    // "想到远在西京的角色乙以及失散的角色丁") while accepting any live action/dialogue subject.
     const outsideQuotes=text.replace(QUOTED_SPEECH_RE,' ');
-    const offstageBefore=/(?:提起|提到|想起|回忆|说起|谈及|提及|谈起|谈到|聊起|聊到|问起|打听|担心|惦记|想念|听闻|听说|别提|别像|别学|不像|比不上|比起|不如|关于|当年|昔日|从前|记得|托人|派人|传信给|留给|寄给|模仿|如同|宛如|堪比|正如)$/u;
-    const offstageAfter=/^(?:(?:当年|昔日|从前|曾经|曾|已故|不在|没来|还没来|去了|前往|住在|留下的)|的(?:信|书|遗物|旧事|传闻|消息|下落|去向|名字|名号))/u;
+    const offstageBefore=/(?:提起|提到|想起|想到|想着|回忆|说起|谈及|提及|谈起|谈到|聊起|聊到|问起|打听|担心|担忧|惦记|牵挂|想念|挂念|听闻|听说|别提|别像|别学|不像|比不上|比起|不如|关于|当年|昔日|从前|记得|托人|派人|传信给|留给|寄给|模仿|如同|宛如|堪比|正如)$/u;
+    const offstageAfter=/^(?:(?:当年|昔日|从前|曾经|曾|已故|不在|没来|还没来|还未到|尚未归来|去了|前往|住在|远在|身在|失散|留下的)|的(?:信|书|遗物|旧事|传闻|消息|下落|去向|名字|名号))/u;
+    const clauseOffstageRe=/(?:想起|想到|想着|思及|思念|想念|惦记|牵挂|担忧|担心|挂念|回忆|忆起|提到|提起|谈及|提及|说起|问起|打听|听说|听闻|远在|身在|留在|滞留|失散|分别|分开后|告别后|不知去向|不知下落|未归|尚未归来|还未到|还没来|不在场|已离开|已离去|已经离开|隔着|千里之外|另一边|彼端|传信给|寄给|留给|托人)/u;
+    const clauseArrivalRe=/(?:突然出现|推门|走了进来|走进|走到|走来|来到|赶到|现身|站在|坐在|就在眼前|迎面|开口|说道|笑道|问道|望向|看向)/u;
     for(const p of people){
       const spellings=[...new Set([p.name,...(p.aliases??[])].filter(n=>n&&!(p.ambiguous??[]).includes(n)))].sort((a,b)=>b.length-a.length);
       let active=false;
@@ -217,7 +271,9 @@ export function extractSceneSignals(sceneContext='',dictionary={},dossierPeople=
             coveredSpans.push([at,end]);
             const before=outsideQuotes.slice(Math.max(0,at-12),at).trimEnd();
             const after=outsideQuotes.slice(end,end+12).trimStart();
-            if(!offstageBefore.test(before)&&!offstageAfter.test(after)){
+            const clauseBefore=outsideQuotes.slice(Math.max(0,at-40),at).split(/[，,。！？；\n]/u).at(-1)??'';
+            const absentInClause=clauseOffstageRe.test(clauseBefore)&&!clauseArrivalRe.test(clauseBefore);
+            if(!offstageBefore.test(before)&&!offstageAfter.test(after)&&!absentInClause){
               active=true;break;
             }
           }

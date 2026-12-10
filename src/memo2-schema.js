@@ -874,8 +874,8 @@ export function extractInfoGap(record) {
   return gaps.slice(0, 2).join('；');
 }
 
-// Universal RPG/MVU numeric counter fields in legacy 1.x archives that bloat recall unless explicitly queried
-const LEGACY_NOISY_FACT_RE = /(?:当日销量|单日销量|当日收入|单日收入|收支明细|现金流水|零花钱|情绪值|好感度数值|经验值|\bxp\b|生命值|\bhp\b|\bmp\b|灵力值|法力值|内力值|体力值|精力值|饱食度|理智值|\bsan\b|进度条|当前点数|剩余点数|积分余额|金币余额|账户余额明细|战利品清单|背包明细|属性面板|骰点|检定值)/iu;
+// Universal RPG/MVU numeric counter & inventory laundry-list fields in archives that bloat recall unless explicitly queried
+const LEGACY_NOISY_FACT_RE = /(?:当日销量|单日销量|当日收入|单日收入|收支明细|现金流水|零花钱|情绪值|好感度数值|经验值|\bxp\b|生命值|\bhp\b|\bmp\b|灵力值|法力值|内力值|体力值|精力值|饱食度|理智值|\bsan\b|进度条|当前点数|剩余点数|积分余额|金币余额|账户余额明细|余额明细|资金余额|持有金额|战利品清单|背包明细|背包|随身物品|持有物品|携带物品|道具清单|物品栏|储物空间|装备栏|资产清单|技能栏|属性面板|数值面板|骰点|检定值)/iu;
 
 const LEGACY_FIELD_SYNONYMS = [
   [/^(?:当前)?(?:修炼|修行|修为|境界)?(?:境界|等级|修为|实力|段位|状态)(?:修为|状态)?$/u, '当前境界'],

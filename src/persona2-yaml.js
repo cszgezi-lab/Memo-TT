@@ -923,12 +923,16 @@ export function renderTargetAttitudesBlock(characterName, targets = [], { multiP
   }
   if (cleanTargets.length) {
     lines.push('  对当前在场对象表现:');
+    const clamp = (s, lim) => {
+      const str = String(s ?? '').trim();
+      return str.length > lim ? `${str.slice(0, lim).trimEnd()}…` : str;
+    };
     for (const t of cleanTargets) {
       lines.push(`    - 对象: ${t.target}`);
-      if (t.address) lines.push(`      称呼: ${t.address}`);
-      if (t.attitude_and_register) lines.push(`      语域与态度: ${t.attitude_and_register}`);
+      if (t.address) lines.push(`      称呼: ${clamp(t.address, 48)}`);
+      if (t.attitude_and_register) lines.push(`      语域与态度: ${clamp(t.attitude_and_register, 220)}`);
       if (t.public_vs_private && multiPerson) {
-        lines.push(`      多人同场分寸: ${t.public_vs_private}`);
+        lines.push(`      多人同场分寸: ${clamp(t.public_vs_private, 140)}`);
       }
     }
   }
