@@ -34,6 +34,7 @@ function isPureSelfMutationList(mutations) {
       continue;
     }
     if (m.type === 'childList') {
+      if (isSelfStarNode(m.target)) continue;
       const added = [...(m.addedNodes ?? [])];
       const removed = [...(m.removedNodes ?? [])];
       if (!added.length && !removed.length) continue;
@@ -181,7 +182,9 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
         ...snapshot,
         floorIndex,
         starred: nextStarred,
-      })).finally(() => {
+      })).catch(() => {
+        /* Keep UI quiet and revert optimistic state cleanly in finally. */
+      }).finally(() => {
         optimisticMap.delete(floorIndex);
         scheduleSync();
       });
@@ -241,18 +244,27 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
   }
 
   function resolveLatestFloorIndex(liveChat, visibleNonSystem) {
+    let liveLatest = -1;
     if (Array.isArray(liveChat) && liveChat.length > 0) {
       for (let i = liveChat.length - 1; i >= 0; i--) {
         const msg = liveChat[i];
-        if (msg && !msg.is_system && msg.role !== 'system') return i;
+        if (!msg) continue;
+        const isSys = msg.is_system === true || msg.is_system === 'true' || msg.role === 'system';
+        if (!isSys) {
+          liveLatest = i;
+          break;
+        }
       }
     }
-    let maxIdx = -1;
+    let domLatest = -1;
     for (const el of visibleNonSystem) {
       const idx = Number(el.getAttribute?.('mesid'));
-      if (Number.isInteger(idx) && idx > maxIdx) maxIdx = idx;
+      if (Number.isInteger(idx) && idx > domLatest) domLatest = idx;
     }
-    return maxIdx;
+    // Use Math.max so:
+    // - when streaming renders a brand-new DOM floor ahead of liveChat, it still mounts immediately;
+    // - when virtual scrolling unmounts the newest floor while scrolled up, older floors never falsely sprout the bar.
+    return Math.max(liveLatest, domLatest);
   }
 
   function syncNow() {
@@ -317,10 +329,12 @@ export function mountFloorStarButtons({ documentRef = globalThis.document, host 
 
   function paint(s) {
     if (disposed) return;
-    ensureChatContainer();
+    const prevChat = chatEl;
+    const nextChat = ensureChatContainer();
+    const containerChanged = nextChat !== prevChat;
     const chatLen = Array.isArray(mvuContext(host)?.chat) ? mvuContext(host).chat.length : 0;
     const stamp = `${s?.starRevision ?? 0}|${s?.settings?.starButtonEnabled}|${s?.settings?.starRenderTailCount}|${chatLen}|${JSON.stringify(s?.core?.scope ?? null)}`;
-    if (stamp !== lastPaintStamp) {
+    if (containerChanged || stamp !== lastPaintStamp) {
       lastPaintStamp = stamp;
       scheduleSync();
     }

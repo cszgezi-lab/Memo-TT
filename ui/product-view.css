@@ -1435,7 +1435,7 @@
 #chat .memo-floor-star[data-starred="true"],.mes .memo-floor-star[data-starred="true"]{opacity:1;color:#e6b450;text-shadow:0 0 7px rgba(230,180,80,.38)}
 
 /* ===== Latest-Floor Bottom Quick-Star Bar (mounts strictly on the newest floor) ===== */
-#chat .memo-floor-star-footer,.mes .memo-floor-star-footer{display:flex;justify-content:flex-end;align-items:center;margin:6px 0 0;padding:2px 2px 0;pointer-events:none}
+#chat .memo-floor-star-footer,.mes .memo-floor-star-footer{display:flex;justify-content:flex-end;align-items:center;width:100%;box-sizing:border-box;flex:0 0 auto;margin:6px 0 0;padding:2px 2px 0;pointer-events:none}
 #chat .memo-floor-star-bottom,.mes .memo-floor-star-bottom{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:28px;padding:3px 11px;margin:0;font-size:12px;line-height:1.25;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 18%,transparent);background:color-mix(in srgb,currentColor 4%,transparent);box-shadow:none;color:inherit;opacity:.64;cursor:pointer;user-select:none;-webkit-tap-highlight-color:transparent;transition:opacity .12s ease,color .12s ease,border-color .12s ease,background-color .12s ease,transform .1s ease}
 #chat .memo-floor-star-bottom:hover,.mes .memo-floor-star-bottom:hover,#chat .memo-floor-star-bottom:focus-visible,.mes .memo-floor-star-bottom:focus-visible{opacity:1;outline:none;border-color:color-mix(in srgb,#e6b450 55%,transparent);background:color-mix(in srgb,#e6b450 10%,transparent)}
 #chat .memo-floor-star-bottom:active,.mes .memo-floor-star-bottom:active{transform:scale(.96)}
