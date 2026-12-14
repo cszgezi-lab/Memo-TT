@@ -31,6 +31,7 @@ import {
 import { stripNonStoryRpgBlocks } from './memo2-summary.js';
 import { resolveStarredFloors, isCardStarred } from './product-starred-floors.js';
 import { buildEventDirectory, selectColdDirectoryForRecall } from './memo2-directory.js';
+import { snipeRawFloorDetails } from './memo2-raw-sniper.js';
 import { analyzeCharacterAutoRoles } from './character-role-analyzer.js';
 
 /**
@@ -976,6 +977,8 @@ export async function recallMemoryMemo2(cards, query, settings, {
   excludeCardIds = null,
   includeDirectory = true,
   sceneTime = '',
+  liveChat = null,
+  scopeKey = 'default',
 } = {}) {
   const startedAt = globalThis.performance?.now?.() ?? Date.now();
   const excludedSet = excludeCardIds instanceof Set
@@ -1297,7 +1300,40 @@ export async function recallMemoryMemo2(cards, query, settings, {
   }
 
   // Collect standalone anti-spoiler epistemic redlines (explicitly_unaware / mistaken)
-  // anchored to recent Warm/Hot window OR explicitly queried topics (eliminates ancient contradicted guards!).
+  // anchored to recent Warm/Hot window, explicitly queried topics, OR high-importance uncontradicted
+  // long-standing limits for currently on-stage characters (never resurrecting resolved secrets!).
+  const stripOwnName = (textFold, whoKey) => (whoKey && whoKey.length >= 2 ? textFold.split(whoKey).join(' ') : textFold);
+  const laterKnownByPerson = new Map();
+  for (const c of activeCards) {
+    if (c.category !== 'awarenessChanges') continue;
+    const st = String(c.status ?? c.knowledgeStatus ?? '').toLowerCase();
+    if (st !== 'known') continue;
+    const who = canonical(String(c.person ?? c.subject ?? '').trim());
+    const fact = narrativeText(c.knowledge ?? c.fact ?? c.content ?? c.description).trim();
+    if (!who || !fact) continue;
+    const k = foldName(who);
+    if (!laterKnownByPerson.has(k)) laterKnownByPerson.set(k, []);
+    const isUserAsserted = c.via === 'user_confirmed' || c.epistemicStatus === 'user_asserted';
+    laterKnownByPerson.get(k).push({
+      floor: cardMaxFloor(c),
+      isUserAsserted,
+      tokens: new Set(tokenizeChinese(stripOwnName(foldName(fact), k)).filter(t => t.length >= 2)),
+    });
+  }
+  const isContradictedLater = (whoKey, floor, factFold) => {
+    const knowns = laterKnownByPerson.get(whoKey);
+    if (!knowns?.length) return false;
+    const factTokens = tokenizeChinese(stripOwnName(factFold, whoKey)).filter(t => t.length >= 2);
+    if (!factTokens.length) return false;
+    for (const row of knowns) {
+      if (!row.isUserAsserted && row.floor <= floor) continue;
+      let shared = 0;
+      for (const t of factTokens) if (row.tokens.has(t)) shared++;
+      if (shared >= 2 || (factTokens.length === 1 && shared === 1)) return true;
+    }
+    return false;
+  };
+
   const epistemicGuards = [];
   const seenGuardKeys = new Set();
   for (const c of activeCards) {
@@ -1306,16 +1342,21 @@ export async function recallMemoryMemo2(cards, query, settings, {
     const isUserConfirmedKnown = status === 'known' && (c.via === 'user_confirmed' || c.epistemicStatus === 'user_asserted');
     if (!['explicitly_unaware', 'mistaken'].includes(status) && !isUserConfirmedKnown) continue;
     const who = canonical(String(c.person ?? c.subject ?? '').trim());
-    if (!who || !activePeople.has(foldName(who))) continue;
+    const whoKey = foldName(who);
+    if (!who || !activePeople.has(whoKey)) continue;
     const fact = narrativeText(c.knowledge ?? c.fact ?? c.content ?? c.description).trim();
     if (!fact) continue;
     const floor = cardMaxFloor(c);
     const factFold = foldName(fact);
+    if (!isUserConfirmedKnown && isContradictedLater(whoKey, floor, factFold)) continue;
     const queryMatchesGuard = expansion.rareQueryTerms.some(t => !activePeople.has(t) && factFold.includes(t))
       || expansion.associatedTitles.some(t => factFold.includes(t));
-    // Skip stale ancient unawareness from hundreds of floors ago unless directly relevant to current query!
-    if (!isUserConfirmedKnown && warmCutoff > 0 && floor >= 0 && floor < warmCutoff && !queryMatchesGuard) continue;
-    const dedupe = `${foldName(who)}|${status}|${factFold}`;
+    const importance = c.importanceLevel ?? (isUserConfirmedKnown ? 4 : 3);
+    const isOlderGuard = warmCutoff > 0 && floor >= 0 && floor < warmCutoff;
+    const isHighImpOnStageLimit = !isUserConfirmedKnown && isOlderGuard && importance >= 4 && presentPeople.has(whoKey);
+    // Skip stale ancient unawareness from hundreds of floors ago unless directly queried OR high-importance uncontradicted on-stage limit!
+    if (!isUserConfirmedKnown && isOlderGuard && !queryMatchesGuard && !isHighImpOnStageLimit) continue;
+    const dedupe = `${whoKey}|${status}|${factFold}`;
     if (seenGuardKeys.has(dedupe)) continue;
     seenGuardKeys.add(dedupe);
     const tag = status === 'mistaken' ? '误以为' : isUserConfirmedKnown ? '已知' : '明确不知情';
@@ -1324,12 +1365,20 @@ export async function recallMemoryMemo2(cards, query, settings, {
       card: c,
       text: `${who}（${tag}）：${fact.slice(0, 160)}`,
       floor,
+      isOlderLimit: isHighImpOnStageLimit && !queryMatchesGuard,
       queryHit: (queryMatchesGuard ? 1 : 0) + (isUserConfirmedKnown ? 1 : 0),
-      importance: c.importanceLevel ?? (isUserConfirmedKnown ? 4 : 3),
+      importance,
     });
   }
-  epistemicGuards.sort((a, b) => b.queryHit - a.queryHit || b.floor - a.floor || b.importance - a.importance);
-  const chosenGuards = epistemicGuards.slice(0, 5);
+  epistemicGuards.sort((a, b) => b.queryHit - a.queryHit || Number(a.isOlderLimit) - Number(b.isOlderLimit) || b.floor - a.floor || b.importance - a.importance);
+  const chosenGuards = [];
+  let olderLimitUsed = 0;
+  for (const g of epistemicGuards) {
+    if (chosenGuards.length >= 6) break;
+    if (g.isOlderLimit && olderLimitUsed >= 2) continue;
+    chosenGuards.push(g);
+    if (g.isOlderLimit) olderLimitUsed++;
+  }
 
   // --- TIER 3 & PRIORITY 0: COLD MULTI-SIGNAL WEIGHTED RECALL + FOCUS ARCHIVES ---
   const coldPool = [
@@ -1443,8 +1492,8 @@ export async function recallMemoryMemo2(cards, query, settings, {
     });
   }
 
-  // --- RENDER FINAL CLEAN YAML (ZERO FLOOR NUMBERS!) ---
-  const yamlText = renderRecallYaml({
+  // --- RENDER CORE YAML FIRST, THEN RUN 0-API RAW-FLOOR SNIPER ONLY FOR MISSED RARE DETAILS ---
+  const baseRenderArgs = {
     sceneTime,
     ambiguities: expansion.dictHit.ambiguities ?? [],
     focusArchives: chosenFocus,
@@ -1457,7 +1506,30 @@ export async function recallMemoryMemo2(cards, query, settings, {
     activeThreads: chosenThreads,
     coldItems: chosenCold,
     coldDirectoryLines: coldDirectory.lines,
-  });
+  };
+  let yamlText = renderRecallYaml(baseRenderArgs);
+
+  let chosenRawSnippets = [];
+  if (settings.rawDetailSniperEnabled !== false && Array.isArray(liveChat) && liveChat.length > 12) {
+    const focusCoveredFloors = new Set(chosenFocus.flatMap(x => sourceFloors(x.card)));
+    const extraExcludedTags = String(settings.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
+    chosenRawSnippets = snipeRawFloorDetails({
+      liveChat,
+      focusQuery: cleanedFocusQuery,
+      recalledYamlText: yamlText,
+      lexicon,
+      activePeople,
+      casualPeople,
+      excludedFloors: focusCoveredFloors,
+      scopeKey,
+      narrativeExtraction: settings.narrativeExtraction ?? '',
+      autoStripRpgBlocks: settings.autoStripRpgBlocks !== false,
+      excludedTags: extraExcludedTags,
+    });
+    if (chosenRawSnippets.length) {
+      yamlText = renderRecallYaml({ ...baseRenderArgs, rawDetailSnippets: chosenRawSnippets });
+    }
+  }
 
   const usedUnits = estimateUnits(yamlText);
   const packedCards = [
@@ -1477,6 +1549,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
     ...chosenRels.map(x => ({ id: x.latestCard?.id ?? x.pair.join('-'), title: `${x.pair.join(' ↔ ')} 关系演变`, category: 'relationshipChanges', reason: '在场人物关系演变', status: 'selected' })),
     ...chosenThreads.map(x => ({ id: x.id, title: x.title, category: 'commitmentChanges', reason: '进行中长期伏笔', status: 'selected' })),
     ...chosenCold.map(x => ({ id: x.id, title: x.title, category: x.card.category, reason: x.reasons.length ? x.reasons.join('、') : '远期关联事件', scores: { final: Number(x.score.toFixed(2)) }, status: 'selected' })),
+    ...chosenRawSnippets.map((x, idx) => ({ id: `raw-snip-${x.floor}-${idx}`, title: `原文细节·${x.term}`, category: 'rawSnippet', reason: `原文细节补漏:${x.term}`, status: 'selected' })),
     ...casualDeferredDecisions,
   ];
 
@@ -1517,6 +1590,7 @@ export async function recallMemoryMemo2(cards, query, settings, {
         facts: chosenFacts.length,
         guards: chosenGuards.length,
         cold: chosenCold.length,
+        rawSnippets: chosenRawSnippets.length,
         directory: coldDirectory.rowCount,
         directoryFoldedEras: coldDirectory.foldedEraCount,
       },
