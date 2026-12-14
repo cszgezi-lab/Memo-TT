@@ -908,6 +908,85 @@ export function renderFullPersonaYaml(data) {
 }
 
 /**
+ * Render a compact, non-bloated baseline digest for LLM evolution prompts (`maxChars = 2400`).
+ * Omits bulky static appearance/background/old quotes while keeping `basic`, `acting_archetype`,
+ * concise `core_traits`, `speaking_habits` keys, latest 2 examples, `canon_analysis` headings,
+ * and existing `target_attitudes` targets so the LLM writes crisp sparse patches instead of
+ * echoing 10k+ chars of full YAML and blowing output token limits.
+ * (All omitted baseline fields remain 100% intact via `mergePersonaYamlPatch`.)
+ */
+export function renderPersonaEvolutionReferenceYaml(data, { maxChars = 2400 } = {}) {
+  if (!data || typeof data !== 'object') return '';
+  const clamp = (s, lim) => {
+    const t = String(s ?? '').trim();
+    return t.length > lim ? `${t.slice(0, lim).trimEnd()}…` : t;
+  };
+  const compactMap = (obj, maxEntries, valLim) => {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+    const entries = Object.entries(obj).filter(([, v]) => v !== undefined && v !== null && String(v).trim());
+    if (!entries.length) return null;
+    const picked = entries.length > maxEntries
+      ? [...entries.slice(0, Math.min(2, maxEntries)), ...entries.slice(-(maxEntries - Math.min(2, maxEntries)))]
+      : entries;
+    return Object.fromEntries(picked.map(([k, v]) => [k, clamp(v, valLim)]));
+  };
+
+  const ref = {};
+  if (data.character_profile && typeof data.character_profile === 'object') {
+    const prof = {};
+    if (data.character_profile.basic && typeof data.character_profile.basic === 'object') {
+      const b = data.character_profile.basic;
+      prof.basic = Object.fromEntries(
+        Object.entries(b)
+          .filter(([, v]) => v !== undefined && v !== null && String(v).trim())
+          .slice(0, 5)
+          .map(([k, v]) => [k, clamp(v, 90)])
+      );
+    }
+    if (data.character_profile.acting_archetype) {
+      prof.acting_archetype = data.character_profile.acting_archetype;
+    }
+    const ct = compactMap(data.character_profile.core_traits, 5, 130);
+    if (ct) prof.core_traits = ct;
+    if (data.character_profile.motivation) prof.motivation = clamp(data.character_profile.motivation, 140);
+    if (Object.keys(prof).length) ref.character_profile = prof;
+  }
+
+  if (data.expression_guide && typeof data.expression_guide === 'object') {
+    const expr = {};
+    const sh = typeof data.expression_guide.speaking_habits === 'string'
+      ? clamp(data.expression_guide.speaking_habits, 180)
+      : compactMap(data.expression_guide.speaking_habits, 5, 110);
+    if (sh) expr.speaking_habits = sh;
+    const vm = compactMap(data.expression_guide.voice_and_mannerisms, 3, 110);
+    if (vm) expr.voice_and_mannerisms = vm;
+    const ex = normalizeStringList(data.expression_guide.positive_examples);
+    if (ex.length) expr.positive_examples = ex.slice(-2).map(s => clamp(s, 120));
+    const vx = normalizeStringList(data.expression_guide.voice_examples);
+    if (vx.length) expr.voice_examples = vx.slice(-2).map(s => clamp(s, 120));
+    const bd = normalizeStringList(data.expression_guide.boundaries);
+    if (bd.length) expr.boundaries = bd.slice(-3).map(s => clamp(s, 90));
+    if (Object.keys(expr).length) ref.expression_guide = expr;
+  }
+
+  if (data.canon_analysis && typeof data.canon_analysis === 'object') {
+    const ca = compactMap(data.canon_analysis, 5, 85);
+    if (ca) ref.canon_analysis = ca;
+  }
+
+  if (Array.isArray(data.target_attitudes) && data.target_attitudes.length) {
+    ref.target_attitudes = data.target_attitudes.slice(-8).map(t => ({
+      target: t.target,
+      ...(t.address ? { address: clamp(t.address, 36) } : {}),
+      ...(t.attitude_and_register ? { attitude_and_register: clamp(t.attitude_and_register, 110) } : {}),
+    }));
+  }
+
+  const out = serializeYamlNode(ref, 0);
+  return truncateYamlText(out, maxChars);
+}
+
+/**
  * Render Cabin 2 near-end slice for a single character's ON-STAGE interlocutors + user directives.
  */
 export function renderTargetAttitudesBlock(characterName, targets = [], { multiPerson = false, userDirectives = [] } = {}) {

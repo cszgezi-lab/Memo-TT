@@ -207,6 +207,8 @@ function tierGuidanceText(tier = 'T2', { isEvolution = false } = {}) {
   return `角色档位：T3（配角）。保持轻巧干净的双模块（character_profile + expression_guide）以及按需填写的 target_attitudes，省略 canon_analysis 不硬凑假弧光；positive_examples 编写 2~${exCap} 条简短传神切片，boundaries 写 1~2 条即可。`;
 }
 
+const COMPACT_RETRY_HINT = '【精炼防截断模式】上一次生成触及模型回复上限：本次请将每位角色的输出收敛至最核心骨架（增量补丁 ≤ 220 字 / 初次建基 ≤ 700 字），直击骨相、反差与 1~2 条最传神原话，避免长篇大论，确保 YAML 完整闭合。';
+
 /**
  * Track 1: Bootstrap / Deep-Sculpt Full YAML Card (for chat-born original characters or non-YAML prose cards).
  */
@@ -219,11 +221,13 @@ export function buildPersonaBootstrapRequest({
   customPrompt = '',
   model = '',
   maxTokens = 0,
+  compactRetry = false,
 }) {
   const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
   const system = [
     basePrompt,
     tierGuidanceText(tier),
+    compactRetry ? COMPACT_RETRY_HINT : '篇幅控制：整体控制在 700~1,300 字内，凝练传神、不写空泛长论，确保 YAML 完整闭合。',
     `输出格式：只输出一段合法 YAML 代码块（用 \`\`\`yaml 包裹），顶层键限定在 character_profile、expression_guide${tier === 'T3' ? '' : '、canon_analysis'}、target_attitudes。不要附加解释前言或模块用途说明。`,
   ].join('\n\n');
 
@@ -268,6 +272,7 @@ export function buildPersonaEvolutionRequest({
   customPrompt = '',
   model = '',
   maxTokens = 0,
+  compactRetry = false,
 }) {
   const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
   const preserveRules = [];
@@ -294,6 +299,7 @@ export function buildPersonaEvolutionRequest({
     basePrompt,
     tierGuidanceText(tier, { isEvolution: true }),
     lockRule,
+    ...(compactRetry ? [COMPACT_RETRY_HINT] : ['篇幅控制：只输出真正发生变化的稀疏增量槽位（通常 5~16 行、150~400 字内），无需重抄既有底稿。']),
     `若下方场景只是常规过场，该角色的处事方式、说话风格、心理水位与对象态度均无实质新演变，直接输出：\n\`\`\`yaml\nstatus: unchanged\nreason: 简短说明原因\n\`\`\`\n否则采用【填表式增量补丁】仅输出发生变动的槽位（\`status: patch\`，可选槽位：\`acting_archetype / add_core_traits / add_speaking_habits / add_positive_examples / add_boundaries${tier === 'T3' ? '' : ' / add_canon_analysis'} / target_attitudes\`；也兼容局部嵌套 YAML），未提及的旧字段由程序自动 100% 保留。`,
   ].join('\n\n');
 
@@ -333,6 +339,7 @@ export function buildPersonaBatchRequest({
   customPrompt = '',
   model = '',
   maxTokens = 0,
+  compactRetry = false,
 }) {
   const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
   const rangeLabel = batchRange && Number.isInteger(batchRange.startIndex) && Number.isInteger(batchRange.endIndex)
@@ -343,7 +350,7 @@ export function buildPersonaBatchRequest({
     basePrompt,
     `打包多角色【填表式增量补丁】规范（单次调用处理 ${items.length} 位角色，极简输出防截断、严格隔离防串戏）：`,
     `1. 角色之间完全独立分析与输出：把甲的性格、声口、示范台词与对象态度严格留在甲名下，避免串入乙。`,
-    `2. 对「增量演进」角色采用【填表式稀疏补丁】（\`status: patch\`）：像填表一样只填本批真正发生变动或缺失的格子，未变字段一律不写（程序自动完整保留原底稿，切勿重抄原档案！）；每位演进角色通常只需输出 5~18 行；若无实质转变直接输出 \`status: unchanged\` 与一句 \`reason\`。可用稀疏槽位（全部选填，按需填写）：`,
+    `2. 对「增量演进」角色采用【填表式稀疏补丁】（\`status: patch\`）：像填表一样只填本批真正发生变动或缺失的格子，未变字段一律不写（程序自动完整保留原底稿，切勿重抄原档案！）；每位演进角色严格控制在 5~16 行（约 150~400 字）；若无实质转变直接输出 \`status: unchanged\` 与一句 \`reason\`。可用稀疏槽位（全部选填，按需填写）：`,
     `   - \`acting_archetype:\`（\`tags: [标签1, 标签2]\` + \`flavor: 一句反差落点白描\`，去脸谱化说明由程序自动补齐，无需重复写 note）`,
     `   - \`add_core_traits:\`（如 \`本局演进: ...\`）`,
     `   - \`add_speaking_habits:\`（如 \`本局微调: ...\`）`,
@@ -351,7 +358,8 @@ export function buildPersonaBatchRequest({
     `   - \`add_boundaries:\`（列表，仅新出现明确边界时填）`,
     `   - \`add_canon_analysis:\`（如新增心理因果分组或 \`本局心理演进\` / \`演绎出口\`）`,
     `   - \`target_attitudes:\`（按交互对象列表填写 \`target / address / stance / voice_shift / public_vs_private\`）`,
-    `3. 对「初次建基」角色（\`status: updated\`）：按其档位输出简洁完整的 \`character_profile\`、\`expression_guide\`（T1/T2 另附独立 \`canon_analysis\` + \`演绎出口\`）与 \`target_attitudes\`。`,
+    `3. 对「初次建基」角色（\`status: updated\`）：按其档位输出凝练完整的 \`character_profile\`、\`expression_guide\`（T1/T2 另附独立 \`canon_analysis\` + \`演绎出口\`）与 \`target_attitudes\`，每位控制在 600~1,100 字内，不写空泛长论，防止触发模型回复长度上限。`,
+    ...(compactRetry ? [COMPACT_RETRY_HINT] : []),
     `4. 输出格式：只输出一段合法 YAML 代码块（用 \`\`\`yaml 包裹），顶层键固定为 \`characters:\` 列表，每项以 \`- name: 角色正式姓名\` 开头，紧跟 \`status: patch\` / \`status: updated\` / \`status: unchanged\`。不要输出解释前言。`,
   ].join('\n\n');
 

@@ -22,6 +22,7 @@ import {
   parsePersona2Yaml,
   parsePersona2BatchYaml,
   renderFullPersonaYaml,
+  renderPersonaEvolutionReferenceYaml,
   mergePersonaYamlPatch,
   capturePersonaBaselineCounts,
   roleTierForWeight,
@@ -41,6 +42,24 @@ import { PERSONA_SOURCE_REASONS, isPristineCanonProfile, textProbes, probesPrese
 export { DYNAMIC_PERSONA_PROMPT };
 
 const UNSAFE_RE = /\[\[(?:SHIYI|MEMO_(?:TT|ST))_PERSONA:|<%|%>|<\/?script\b|\{\{(?!\s*(?:user|char)\s*\}\})|@@/i;
+
+function hasUnclosedYamlFence(rawText) {
+  const s = String(rawText ?? '');
+  const openIdx = s.search(/```(?:yaml|yml)?\s*(?:\r?\n|$)/i);
+  if (openIdx < 0) return false;
+  return !/```/.test(s.slice(openIdx + 3));
+}
+
+function isReplyTruncated(reply, rawText) {
+  const reason = String(reply?.choices?.[0]?.finish_reason ?? '').trim().toLowerCase();
+  if (reason === 'length' || reason === 'max_tokens' || reason === 'max_output_tokens') {
+    return { truncated: true, finishReason: reason };
+  }
+  if (hasUnclosedYamlFence(rawText)) {
+    return { truncated: true, finishReason: reason || 'unclosed_fence' };
+  }
+  return { truncated: false, finishReason: reason };
+}
 
 function initial() {
   return {
@@ -598,6 +617,7 @@ export function createDynamicPersona({
     parentController = null,
     stepIndex = 0,
     stepTotal = 0,
+    compactRetry = false,
   } = {}) {
     if (!ready && getWorkspace()?.isCurrent()) await load({ savedOnly: false });
     check();
@@ -706,11 +726,11 @@ export function createDynamicPersona({
         const hasRichBaseline = Boolean(base && (base.adoptedFromCanon || base.manual || (base.text?.length ?? 0) >= 420));
         const hasCanonAnalysis = Boolean(base?.yaml?.canon_analysis && Object.keys(base.yaml.canon_analysis).length > 0);
         const hasActingArchetype = Boolean(base?.yaml?.character_profile?.acting_archetype?.tags?.length);
-        const payload = base?.yaml
+        const buildSinglePayload = useCompact => (base?.yaml
           ? buildPersonaEvolutionRequest({
               name: canonName,
               tier,
-              currentYamlText: renderFullPersonaYaml(base.yaml),
+              currentYamlText: renderPersonaEvolutionReferenceYaml(base.yaml, { maxChars: useCompact ? 1800 : 2800 }),
               previousThrough: base.through ?? 0,
               batchRange: { startIndex: minStart, endIndex: maxEnd },
               sceneClips: clips,
@@ -723,6 +743,7 @@ export function createDynamicPersona({
               customPrompt: config.dynamicPersonaPrompt ?? '',
               model: config.dynamicPersonaModel ?? '',
               maxTokens,
+              compactRetry: useCompact,
             })
           : buildPersonaBootstrapRequest({
               name: canonName,
@@ -733,26 +754,48 @@ export function createDynamicPersona({
               customPrompt: config.dynamicPersonaPrompt ?? '',
               model: config.dynamicPersonaModel ?? '',
               maxTokens,
-            });
+              compactRetry: useCompact,
+            }));
 
         const reqStartedAt = now();
-        diagnostic({
-          ...(run ? { run } : {}),
-          task: 'persona',
-          phase: 'request',
-          level: 'info',
-          details: {
-            startIndex: minStart,
-            endIndex: maxEnd,
-            personaCharacter: canonName,
-            personaTier: tier,
-            personaMatchedFloors: matchedFloors.length,
-            ...(stepIndex > 0 ? { personaStepIndex: stepIndex, personaStepTotal: stepTotal } : {}),
-            modelRole: 'dynamicPersona',
-          },
-        });
-        const reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
-        guard();
+        let reply = null;
+        let rawText = '';
+        let useCompact = Boolean(compactRetry);
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const payload = buildSinglePayload(useCompact);
+          diagnostic({
+            ...(run ? { run } : {}),
+            task: 'persona',
+            phase: 'request',
+            level: 'info',
+            details: {
+              startIndex: minStart,
+              endIndex: maxEnd,
+              personaCharacter: canonName,
+              personaTier: tier,
+              personaMatchedFloors: matchedFloors.length,
+              ...(useCompact ? { compactRetry: true } : {}),
+              ...(stepIndex > 0 ? { personaStepIndex: stepIndex, personaStepTotal: stepTotal } : {}),
+              modelRole: 'dynamicPersona',
+            },
+          });
+          reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
+          guard();
+          rawText = extractLlmText(reply);
+          if (UNSAFE_RE.test(rawText)) throw personaValidationError('unsafe_text', { character: canonName });
+          const trunc = isReplyTruncated(reply, rawText);
+          if (!trunc.truncated) break;
+          if (!useCompact && attempt === 0) {
+            useCompact = true;
+            view = { ...view, status: 'running', message: `「${canonName}」输出触及上限，自动切换精炼模式重试…` };
+            emit();
+            continue;
+          }
+          throw Object.assign(
+            new Error(`「${canonName}」输出达上限被截断，未写入半截内容；可调高动态人设回复上限或重试本批`),
+            { code: 'MODEL_OUTPUT_TRUNCATED', details: { finishReason: trunc.finishReason, truncated: true, modelRole: 'dynamicPersona' } },
+          );
+        }
         const reqElapsedMs = Math.max(0, now() - reqStartedAt);
         const usage = reply?.usage ?? {};
         const usageFields = {
@@ -760,8 +803,6 @@ export function createDynamicPersona({
           ...(Number.isSafeInteger(usage.completion_tokens) ? { completionTokens: usage.completion_tokens } : {}),
           ...(Number.isSafeInteger(usage.total_tokens) ? { totalTokens: usage.total_tokens } : {}),
         };
-        const rawText = extractLlmText(reply);
-        if (UNSAFE_RE.test(rawText)) throw personaValidationError('unsafe_text', { character: canonName });
 
         const parsed = parsePersona2Yaml(rawText);
         if (!parsed) throw personaValidationError('invalid_yaml', { character: canonName });
@@ -1069,8 +1110,11 @@ export function createDynamicPersona({
         const already = resultByKey.get(foldName(name));
         return !(skipCompletedInBatch && already && ['saved', 'unchanged', 'skipped'].includes(already.status));
       });
-      // Adaptive pack size: full-bootstrap / first-time canon_analysis creation uses 3/call to prevent
-      // max_tokens truncation; lightweight sparse-patch evolution characters pack up to 5/call!
+      // Adaptive pack size tuned for ~16k–18k output-token models (including reasoning/thinking models):
+      // - Heavy / full-bootstrap characters pack max 2/call (1/call when explicit maxTokens <= 10000).
+      // - Sparse-patch evolution characters pack max 3/call (2/call when explicit maxTokens <= 10000).
+      // If ANY pack still hits output truncation, it automatically salvages complete characters,
+      // halves the remaining cast into smaller compact sub-packs, and finishes seamlessly!
       const roleMapForPack = roleMapNow();
       const adoptableByKey = new Map(
         (worldbook.extractAdoptableCanonCards?.(wb) ?? []).map(a => [a.ownerKey, a])
@@ -1083,16 +1127,20 @@ export function createDynamicPersona({
         if (!yamlBase) return true; // full bootstrap from scratch
         return tier !== 'T3' && !(yamlBase.canon_analysis && Object.keys(yamlBase.canon_analysis).length > 0);
       };
+      const configuredMaxTokens = Number(config.dynamicPersonaOutputTokens) || 0;
+      const tightOutputCap = configuredMaxTokens > 0 && configuredMaxTokens <= 10000;
+      const heavyLimit = tightOutputCap ? 1 : 2;
+      const sparseLimit = tightOutputCap ? 2 : 3;
       const packs = [];
       let curPack = [];
-      let curLimit = 5;
+      let curLimit = sparseLimit;
       for (const name of pendingNames) {
         const heavy = isHeavyChar(name);
-        const nextLimit = heavy ? 3 : curLimit;
+        const nextLimit = heavy ? heavyLimit : curLimit;
         if (curPack.length >= nextLimit) {
           packs.push(curPack);
           curPack = [name];
-          curLimit = heavy ? 3 : 5;
+          curLimit = heavy ? heavyLimit : sparseLimit;
         } else {
           curPack.push(name);
           curLimit = nextLimit;
@@ -1200,14 +1248,30 @@ export function createDynamicPersona({
         throw err;
       };
 
-      // Execute pending characters in adaptive packed calls (3/call for heavy bootstrap, 5/call for sparse patch!)
+      // Execute pending characters in adaptive packed calls with automatic salvage + halving split-retry on truncation
+      const packQueue = packs.map(names => ({ names, splitDepth: 0, compactRetry: false }));
+      const enqueueSplitPacks = (missingNames, nextDepth) => {
+        if (!missingNames.length) return;
+        if (missingNames.length === 1) {
+          packQueue.unshift({ names: missingNames, splitDepth: nextDepth, compactRetry: true });
+          return;
+        }
+        const mid = Math.ceil(missingNames.length / 2);
+        const left = missingNames.slice(0, mid);
+        const right = missingNames.slice(mid);
+        if (right.length) packQueue.unshift({ names: right, splitDepth: nextDepth, compactRetry: true });
+        if (left.length) packQueue.unshift({ names: left, splitDepth: nextDepth, compactRetry: true });
+      };
+
       let processedOffset = 0;
-      for (const packNames of packs) {
+      while (packQueue.length) {
         guard();
+        const currentPack = packQueue.shift();
+        const packNames = currentPack.names;
         const packStart = processedOffset;
         processedOffset += packNames.length;
 
-        // Single-character pack uses the direct single-character path (1 API call)
+        // Single-character pack uses the direct single-character path (1 API call, with built-in compact retry)
         if (packNames.length === 1) {
           const charName = packNames[0];
           const charKey = foldName(charName);
@@ -1228,6 +1292,7 @@ export function createDynamicPersona({
               parentController: controller,
               stepIndex: packStart + 1,
               stepTotal: pendingNames.length,
+              compactRetry: currentPack.compactRetry,
             });
             resultByKey.set(charKey, {
               name: r?.name ?? charName,
@@ -1246,13 +1311,13 @@ export function createDynamicPersona({
           continue;
         }
 
-        // Packed multi-character call (2..5 characters in ONE single LLM request!)
+        // Packed multi-character call (2..3 characters in ONE lean LLM request, auto-halves if truncated!)
         try {
           const apiClient = client();
           const roleMap = roleMapNow();
           const identity = personaIdentity({ previous: data.profiles, dictionary: dictionary(), aliases: config.aliases });
           const excludedTags = String(config.excludedTags ?? '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean);
-          const totalClipBudget = Math.max(8000, Math.min(28000, Math.floor((Number(config.dynamicPersonaInputUnits) || 20000) * 0.9)));
+          const totalClipBudget = Math.max(8000, Math.min(24000, Math.floor((Number(config.dynamicPersonaInputUnits) || 20000) * 0.85)));
           const perCharClipCap = Math.max(2400, Math.floor(totalClipBudget / packNames.length));
           const canonLocked = profile => profile.lockBackground !== false && Boolean(profile.adoptedFromCanon || profile.bindings?.length);
 
@@ -1304,7 +1369,7 @@ export function createDynamicPersona({
               bindings,
               matchedFloors,
               isEvolution: Boolean(base?.yaml),
-              currentYamlText: base?.yaml ? renderFullPersonaYaml(base.yaml) : '',
+              currentYamlText: base?.yaml ? renderPersonaEvolutionReferenceYaml(base.yaml, { maxChars: currentPack.compactRetry ? 1800 : 2400 }) : '',
               previousThrough: base?.through ?? 0,
               rawCanonText,
               sceneClips: clips,
@@ -1332,6 +1397,7 @@ export function createDynamicPersona({
               parentController: controller,
               stepIndex: packStart + 1,
               stepTotal: pendingNames.length,
+              compactRetry: currentPack.compactRetry,
             });
             resultByKey.set(solo.canonKey, {
               name: r?.name ?? solo.name,
@@ -1366,6 +1432,7 @@ export function createDynamicPersona({
               personaPeople: prepared.length,
               personaCharacters: packLabel,
               plannedRequests: 1,
+              ...(currentPack.compactRetry ? { compactRetry: true, splitDepth: currentPack.splitDepth } : {}),
               modelRole: 'dynamicPersona',
             },
           });
@@ -1376,6 +1443,7 @@ export function createDynamicPersona({
             customPrompt: config.dynamicPersonaPrompt ?? '',
             model: config.dynamicPersonaModel ?? '',
             maxTokens: Number(config.dynamicPersonaOutputTokens) || 0,
+            compactRetry: currentPack.compactRetry,
           });
           const reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
           guard();
@@ -1389,10 +1457,21 @@ export function createDynamicPersona({
           const rawText = extractLlmText(reply);
           if (UNSAFE_RE.test(rawText)) throw personaValidationError('unsafe_text', { character: packLabel });
 
-          const finishReason = reply?.choices?.[0]?.finish_reason;
-          const isTruncated = finishReason === 'length' || finishReason === 'max_tokens';
+          const { truncated: isTruncated, finishReason } = isReplyTruncated(reply, rawText);
           let parsedList = parsePersona2BatchYaml(rawText);
           if (!parsedList || !parsedList.length) {
+            if (isTruncated && currentPack.splitDepth < 3) {
+              const retryNames = prepared.map(p => p.name);
+              enqueueSplitPacks(retryNames, currentPack.splitDepth + 1);
+              processedOffset = Math.max(0, processedOffset - retryNames.length);
+              view = {
+                ...view,
+                status: 'running',
+                message: `批次 ${startIndex}–${endIndex} 楼：输出在首位角色处触及上限，自动拆小为精炼子包续跑（${retryNames.join('、')}）…`,
+              };
+              emit();
+              continue;
+            }
             if (isTruncated) {
               throw Object.assign(
                 new Error('模型输出达上限在首位角色处即被截断，未写入半截内容；可调高动态人设回复上限或重试本批'),
@@ -1406,6 +1485,18 @@ export function createDynamicPersona({
           if (isTruncated) {
             parsedList = parsedList.slice(0, -1);
             if (!parsedList.length) {
+              if (currentPack.splitDepth < 3) {
+                const retryNames = prepared.map(p => p.name);
+                enqueueSplitPacks(retryNames, currentPack.splitDepth + 1);
+                processedOffset = Math.max(0, processedOffset - retryNames.length);
+                view = {
+                  ...view,
+                  status: 'running',
+                  message: `批次 ${startIndex}–${endIndex} 楼：输出触及上限，自动拆小为精炼子包续跑（${retryNames.join('、')}）…`,
+                };
+                emit();
+                continue;
+              }
               throw Object.assign(
                 new Error('模型输出达上限在首位角色处即被截断，未写入半截内容；可调高动态人设回复上限或重试本批'),
                 { code: 'MODEL_OUTPUT_TRUNCATED', details: { finishReason, truncated: true, modelRole: 'dynamicPersona' } },
@@ -1567,6 +1658,18 @@ export function createDynamicPersona({
 
           await onProgress?.({ batchSnapshotId, characters: targetNames, characterResults: [...resultByKey.values()] });
           if (truncatedMissing.length) {
+            if (currentPack.splitDepth < 3) {
+              const savedCount = prepared.length - truncatedMissing.length;
+              enqueueSplitPacks(truncatedMissing, currentPack.splitDepth + 1);
+              processedOffset = Math.max(0, processedOffset - truncatedMissing.length);
+              view = {
+                ...view,
+                status: 'running',
+                message: `批次 ${startIndex}–${endIndex} 楼：输出触及上限，已保存前 ${savedCount} 位完整角色，自动拆小续跑（${truncatedMissing.join('、')}）…`,
+              };
+              emit();
+              continue;
+            }
             throw Object.assign(
               new Error(`模型输出达上限被截断，已先保存前 ${prepared.length - truncatedMissing.length} 位完整角色；未完成角色（${truncatedMissing.join('、')}）可直接点击「重试本批」续跑`),
               { code: 'MODEL_OUTPUT_TRUNCATED', details: { finishReason, truncated: true, modelRole: 'dynamicPersona' } },
