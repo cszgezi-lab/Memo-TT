@@ -51,14 +51,24 @@ function hasUnclosedYamlFence(rawText) {
 }
 
 function isReplyTruncated(reply, rawText) {
-  const reason = String(reply?.choices?.[0]?.finish_reason ?? '').trim().toLowerCase();
-  if (reason === 'length' || reason === 'max_tokens' || reason === 'max_output_tokens') {
+  const rawReason = reply?.choices?.[0]?.finish_reason ?? reply?.candidates?.[0]?.finishReason ?? '';
+  const reason = String(rawReason).trim().toLowerCase();
+  if (['length', 'max_tokens', 'max_output_tokens', 'truncated', 'abort'].includes(reason)) {
     return { truncated: true, finishReason: reason };
   }
   if (hasUnclosedYamlFence(rawText)) {
     return { truncated: true, finishReason: reason || 'unclosed_fence' };
   }
   return { truncated: false, finishReason: reason };
+}
+
+function isSplittablePackError(error) {
+  if (!error || error.code === 'CANCELED' || error.code === 'MODEL_OUTPUT_BLOCKED') return false;
+  if ([401, 403, 429].includes(error.details?.status)) return false;
+  if (error.code === 'MODEL_OUTPUT_TRUNCATED' || error.code === 'TIMEOUT') return true;
+  if (['stream_incomplete', 'output_truncated', 'invalid_envelope_json'].includes(error.details?.reason)) return true;
+  if (error.code === 'PERSONA_RESPONSE_INVALID' && error.details?.personaIssue === 'invalid_yaml') return true;
+  return false;
 }
 
 function initial() {
@@ -128,7 +138,10 @@ function extractLlmText(response) {
   if (typeof content === 'string') return content;
   if (Array.isArray(content)) return content.filter(p => p?.type === 'text' && typeof p.text === 'string').map(p => p.text).join('');
   if (Array.isArray(response?.candidates?.[0]?.content?.parts)) {
-    return response.candidates[0].content.parts.map(p => p?.text ?? '').join('');
+    return response.candidates[0].content.parts
+      .filter(p => p?.thought !== true)
+      .map(p => (typeof p?.text === 'string' ? p.text : ''))
+      .join('');
   }
   return '';
 }
@@ -722,6 +735,7 @@ export function createDynamicPersona({
 
         const memoryContext = buildMemoryContextHint(cards(), canonName, aliases);
         const maxTokens = Number(config.dynamicPersonaOutputTokens) || 0;
+        const useStream = config.summaryRequestMode !== 'chat-buffered';
         const canonLocked = profile => profile.lockBackground !== false && Boolean(profile.adoptedFromCanon || profile.bindings?.length);
         const hasRichBaseline = Boolean(base && (base.adoptedFromCanon || base.manual || (base.text?.length ?? 0) >= 420));
         const hasCanonAnalysis = Boolean(base?.yaml?.canon_analysis && Object.keys(base.yaml.canon_analysis).length > 0);
@@ -744,17 +758,19 @@ export function createDynamicPersona({
               model: config.dynamicPersonaModel ?? '',
               maxTokens,
               compactRetry: useCompact,
+              stream: useStream,
             })
           : buildPersonaBootstrapRequest({
               name: canonName,
               tier,
-              rawCanonText,
+              rawCanonText: rawCanonText.slice(0, useCompact ? 3200 : 5000),
               sceneClips: clips,
               memoryContext,
               customPrompt: config.dynamicPersonaPrompt ?? '',
               model: config.dynamicPersonaModel ?? '',
               maxTokens,
               compactRetry: useCompact,
+              stream: useStream,
             }));
 
         const reqStartedAt = now();
@@ -779,7 +795,17 @@ export function createDynamicPersona({
               modelRole: 'dynamicPersona',
             },
           });
-          reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
+          try {
+            reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
+          } catch (err) {
+            if (!useCompact && attempt === 0 && (err?.details?.reason === 'stream_incomplete' || err?.code === 'TIMEOUT')) {
+              useCompact = true;
+              view = { ...view, status: 'running', message: `「${canonName}」流式连接中断，自动切换精炼模式重试…` };
+              emit();
+              continue;
+            }
+            throw err;
+          }
           guard();
           rawText = extractLlmText(reply);
           if (UNSAFE_RE.test(rawText)) throw personaValidationError('unsafe_text', { character: canonName });
@@ -1371,7 +1397,7 @@ export function createDynamicPersona({
               isEvolution: Boolean(base?.yaml),
               currentYamlText: base?.yaml ? renderPersonaEvolutionReferenceYaml(base.yaml, { maxChars: currentPack.compactRetry ? 1800 : 2400 }) : '',
               previousThrough: base?.through ?? 0,
-              rawCanonText,
+              rawCanonText: rawCanonText.slice(0, currentPack.compactRetry ? 3000 : 4500),
               sceneClips: clips,
               memoryContext: buildMemoryContextHint(cards(), canonName, aliases),
               lockBackground: base ? canonLocked(base) : false,
@@ -1444,6 +1470,7 @@ export function createDynamicPersona({
             model: config.dynamicPersonaModel ?? '',
             maxTokens: Number(config.dynamicPersonaOutputTokens) || 0,
             compactRetry: currentPack.compactRetry,
+            stream: config.summaryRequestMode !== 'chat-buffered',
           });
           const reply = await apiClient.chatCompletions(payload, { signal: controller.signal, allowUnmarkedJson: true });
           guard();
@@ -1677,6 +1704,22 @@ export function createDynamicPersona({
           }
         } catch (error) {
           if (error?.code === 'CANCELED') throw error;
+          // Auto-split multi-character pack if SSE stream cut off mid-flight (`stream_incomplete`),
+          // timed out, or returned unparseable multi-char YAML (never splits auth/quota/content blocks).
+          if (packNames.length > 1 && currentPack.splitDepth < 3 && isSplittablePackError(error)) {
+            const remaining = packNames.filter(n => !['saved', 'unchanged', 'skipped'].includes(resultByKey.get(foldName(n))?.status));
+            if (remaining.length) {
+              enqueueSplitPacks(remaining, currentPack.splitDepth + 1);
+              processedOffset = Math.max(0, processedOffset - remaining.length);
+              view = {
+                ...view,
+                status: 'running',
+                message: `批次 ${startIndex}–${endIndex} 楼：多角色包发生中断或截断，自动拆小续跑（${remaining.join('、')}）…`,
+              };
+              emit();
+              continue;
+            }
+          }
           await recordBatchFailure(packNames, error);
         }
       }

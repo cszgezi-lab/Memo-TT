@@ -222,6 +222,7 @@ export function buildPersonaBootstrapRequest({
   model = '',
   maxTokens = 0,
   compactRetry = false,
+  stream = true,
 }) {
   const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
   const system = [
@@ -246,6 +247,7 @@ export function buildPersonaBootstrapRequest({
   return {
     ...(model ? { model } : {}),
     ...(Number.isSafeInteger(maxTokens) && maxTokens > 0 ? { max_tokens: maxTokens } : {}),
+    ...(stream ? { stream: true } : {}),
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: userParts.join('\n\n') },
@@ -273,6 +275,7 @@ export function buildPersonaEvolutionRequest({
   model = '',
   maxTokens = 0,
   compactRetry = false,
+  stream = true,
 }) {
   const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
   const preserveRules = [];
@@ -321,6 +324,7 @@ export function buildPersonaEvolutionRequest({
   return {
     ...(model ? { model } : {}),
     ...(Number.isSafeInteger(maxTokens) && maxTokens > 0 ? { max_tokens: maxTokens } : {}),
+    ...(stream ? { stream: true } : {}),
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: userParts.join('\n\n') },
@@ -329,9 +333,9 @@ export function buildPersonaEvolutionRequest({
 }
 
 /**
- * Packed Multi-Character Batch Request (`1 API Call = Whole Floor Batch`, e.g. 2–5 active characters).
+ * Packed Multi-Character Batch Request (`1 API Call = Whole Floor Batch`, e.g. 2–3 active characters).
  * Keeps each character's baseline YAML, protection rules, and scene clips strictly isolated to prevent
- * cross-character bleed while slashing API cost & latency by 3×–5×.
+ * cross-character bleed while slashing API cost & latency.
  */
 export function buildPersonaBatchRequest({
   items = [],
@@ -340,6 +344,7 @@ export function buildPersonaBatchRequest({
   model = '',
   maxTokens = 0,
   compactRetry = false,
+  stream = true,
 }) {
   const basePrompt = String(customPrompt ?? '').trim() || DYNAMIC_PERSONA_PROMPT;
   const rangeLabel = batchRange && Number.isInteger(batchRange.startIndex) && Number.isInteger(batchRange.endIndex)
@@ -413,6 +418,7 @@ export function buildPersonaBatchRequest({
   return {
     ...(model ? { model } : {}),
     ...(Number.isSafeInteger(maxTokens) && maxTokens > 0 ? { max_tokens: maxTokens } : {}),
+    ...(stream ? { stream: true } : {}),
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: user },
