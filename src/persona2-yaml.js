@@ -946,7 +946,9 @@ export function renderPersonaEvolutionReferenceYaml(data, { maxChars = 2400 } = 
     if (data.character_profile.acting_archetype) {
       prof.acting_archetype = data.character_profile.acting_archetype;
     }
-    const ct = compactMap(data.character_profile.core_traits, 5, 130);
+    const ct = typeof data.character_profile.core_traits === 'string'
+      ? clamp(data.character_profile.core_traits, 180)
+      : compactMap(data.character_profile.core_traits, 5, 130);
     if (ct) prof.core_traits = ct;
     if (data.character_profile.motivation) prof.motivation = clamp(data.character_profile.motivation, 140);
     if (Object.keys(prof).length) ref.character_profile = prof;

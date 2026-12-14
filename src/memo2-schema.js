@@ -896,6 +896,9 @@ export function canonicalLegacyFieldLabel(label) {
   return clean;
 }
 
+const SKILL_SUBKEY_RE = /^(?:技能|技艺|专长|能力与技能|技能与技艺)$/u;
+const LANG_SUBKEY_RE = /^(?:语言|掌握语言|通晓语言)$/u;
+
 /**
  * Clean & fold legacy 1.x entityFactChanges so 249 chaotic fields compress cleanly
  * into stable core facts without dropping user-queried details.
@@ -918,11 +921,32 @@ export function cleanLegacyCharacterFacts(factCards, { query = '', limit = 6 } =
     const queried = rawLabel.length >= 2 && qLower.includes(rawLabel.toLocaleLowerCase());
     if (!queried && (LEGACY_NOISY_FACT_RE.test(rawLabel) || LEGACY_NOISY_FACT_RE.test(rawVal))) continue;
     const canon = canonicalLegacyFieldLabel(rawLabel);
+    const subKind = canon === '技能与语言'
+      ? (SKILL_SUBKEY_RE.test(rawLabel) ? 'skill' : LANG_SUBKEY_RE.test(rawLabel) ? 'lang' : 'unified')
+      : '';
     const floor = Math.max(-1, ...sourceFloors(card));
     const prev = byCanonical.get(canon);
+    // If a legacy save stored separate `技能` and `语言` rows, merge both cleanly into `技能与语言` instead of letting one erase the other!
+    if (prev && canon === '技能与语言' && ((prev.subKind === 'skill' && subKind === 'lang') || (prev.subKind === 'lang' && subKind === 'skill'))) {
+      const mergedVal = prev.value.includes(rawVal)
+        ? prev.value
+        : rawVal.includes(prev.value)
+          ? rawVal
+          : `${prev.value}；${rawVal}`;
+      byCanonical.set(canon, {
+        label: canon,
+        subKind: 'merged',
+        value: mergedVal.length > 220 ? `${mergedVal.slice(0, 220).trimEnd()}…` : mergedVal,
+        floor: Math.max(prev.floor, floor),
+        queried: prev.queried || queried,
+        importance: Math.max(prev.importance, card.importanceLevel ?? 3),
+      });
+      continue;
+    }
     if (!prev || floor >= prev.floor) {
       byCanonical.set(canon, {
         label: canon,
+        subKind,
         value: rawVal.length > 180 ? `${rawVal.slice(0, 180).trimEnd()}…` : rawVal,
         floor,
         queried,

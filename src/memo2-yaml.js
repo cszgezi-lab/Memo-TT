@@ -990,7 +990,7 @@ export function renderSummaryStateSnapshot({
     parts.push(lines.join('\n'));
   }
   if (recentMacros.length && !existingEvents.length) {
-    const lines = ['前情锚点:'];
+    const lines = ['前情提要:'];
     for (const m of recentMacros) {
       lines.push(`  - 时间: ${m.time || '前一批次'}`);
       const sLine = yamlField('要点', m.summary, 4, { stripFloors: false });

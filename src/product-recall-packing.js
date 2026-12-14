@@ -167,8 +167,10 @@ export function nearEndInsertIndex(messages=[],{anchorIndex=-1}={}){
   const textOf=m=>typeof m?.content==='string'?m.content:Array.isArray(m?.content)?m.content.filter(p=>p?.type==='text').map(p=>p.text??'').join('\n'):'';
   let idx=-1;
   if(Number.isInteger(anchorIndex)&&anchorIndex>=0&&anchorIndex<messages.length){
-    idx=anchorIndex;
-  }else{
+    if(messages[anchorIndex]?.role==='user'&&!CONTRACT_RULE_RE.test(textOf(messages[anchorIndex])))idx=anchorIndex;
+    else if(anchorIndex+1<messages.length&&messages[anchorIndex+1]?.role==='user'&&!CONTRACT_RULE_RE.test(textOf(messages[anchorIndex+1])))idx=anchorIndex+1;
+  }
+  if(idx<0){
     const hasPriorRealUser=beforeIdx=>{
       for(let j=beforeIdx-1;j>=0;j--){
         if(messages[j]?.role==='user'&&!CONTRACT_RULE_RE.test(textOf(messages[j])))return true;

@@ -16,6 +16,7 @@
  *     0 bytes on ordinary turns where memory already covers the query.
  */
 
+import { sha256 } from './utils.js';
 import { foldName } from './persona-identity.js';
 import { dictionaryQuery } from './product-dictionary.js';
 import { extractCleanNarrativeText, stripNonStoryRpgBlocks } from './memo2-summary.js';
@@ -62,8 +63,9 @@ function isSystemMsg(msg) {
 
 function rawFingerprint(raw) {
   const len = raw.length;
-  if (len <= 48) return `${len}:${raw}`;
-  return `${len}:${raw.slice(0, 24)}|${raw.slice(-24)}`;
+  if (len <= 64) return `${len}:${raw}`;
+  const mid = Math.floor(len / 2);
+  return `${len}:${raw.slice(0, 24)}|${raw.slice(mid, mid + 16)}|${raw.slice(-24)}`;
 }
 
 function getCleanChatEntries(liveChat, {
@@ -73,7 +75,8 @@ function getCleanChatEntries(liveChat, {
   excludedTags = [],
 } = {}) {
   if (!Array.isArray(liveChat) || !liveChat.length) return [];
-  const cacheKey = `${scopeKey}|${typeof narrativeExtraction === 'string' ? narrativeExtraction.length : 'obj'}|${autoStripRpgBlocks ? 1 : 0}|${excludedTags.join(',')}`;
+  const tagHash = narrativeExtraction ? sha256(narrativeExtraction).slice(0, 12) : '0';
+  const cacheKey = `${scopeKey}|${tagHash}|${autoStripRpgBlocks ? 1 : 0}|${excludedTags.join(',')}`;
   let bucket = CLEAN_CHAT_LRU.get(cacheKey);
   if (!bucket) {
     bucket = { rows: [] };
@@ -105,7 +108,10 @@ function getCleanChatEntries(liveChat, {
       { id: msg.id ?? `raw-${i}`, index: i, text: raw },
       { narrativeExtraction, autoStripRpgBlocks, excludedTags, stripBilingual: true },
     );
-    const clean = stripProvenanceFloors(cleaned).replace(/\s+/g, ' ').trim();
+    const clean = stripProvenanceFloors(cleaned)
+      .replace(/【平行线剧情】/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!clean || clean.length < 4) {
       rows[i] = { fp, floor: i, speaker: '', isUser: Boolean(msg.is_user || msg.role === 'user'), clean: '', folded: '' };
       continue;
