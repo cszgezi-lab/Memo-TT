@@ -734,7 +734,7 @@ export function renderRecallYaml({
 } = {}) {
   const blocks = [];
   const metaLines = [
-    '记忆规则: 以下为当前剧情的历史记忆档案。私密事件与关系演变均以“知情”名单为准，未列在知情名单中的角色按不知情处理；各角色的语言、常识与能力边界亦以档案记录为准，不替角色脑补其未掌握的语言或信息；标注“公开”的内容为在场或公开信息。',
+    '记忆规则: 以下为此前发生过的剧情记录。私密往事与关系变化以“知情”名单为准，未列在名单里的人按不知情处理；各人懂或不懂哪些语言、知道哪些内情与本事深浅也以记录为准，不替角色补全其原本不会的语言或未知之事；标明“公开”的为在场或公开之事。',
   ];
   if (sceneTime) metaLines.push(`当前时间参照: ${stripProvenanceFloors(sceneTime)}`);
   if (ambiguities.length) {
@@ -928,7 +928,7 @@ export function renderRecallYaml({
   }
 
   if (rawDetailSnippets.length) {
-    const lines = ['原文细节补录（仅作客观事实核对，角色是否知情以在场与知情线为准）:'];
+    const lines = ['往期原文片段（仅作事实核对，角色是否知情仍按上方知情名单为准）:'];
     for (const snip of rawDetailSnippets) {
       const cleanText = stripProvenanceFloors(String(snip?.text ?? '')).trim();
       if (!cleanText) continue;
