@@ -1,5 +1,4 @@
-import {geminiBase,geminiModel} from './provider-gemini.js';
-import {ShiyiError} from './errors.js';
+import {geminiBase,geminiModel,geminiEndpoint,buildGeminiChatRequestBody} from './provider-gemini.js';
 
 /** TT v2.2.0 public compatibility route. No host secret lookup or global fetch patch. */
 export function createProductFetch(host, fetchImpl = globalThis.fetch) {
@@ -40,7 +39,10 @@ export function createProductFetch(host, fetchImpl = globalThis.fetch) {
     }
   };
   productFetch.gemini=async (profile,resource,payload,init)=>{
-    if(!host?.__TAURITAVERN__?.api)throw new ShiyiError('Gemini 原生需要 TauriTavern 的模型连接通道','PROVIDER_PROFILE_INVALID');
+    if(!host?.__TAURITAVERN__?.api){
+      const endpoint=geminiEndpoint(profile.url,resource,{model:payload?.model??profile.model,stream:payload?.stream});
+      return fetchImpl.call(host,endpoint,{...init,...(resource==='models'?{}:{body:JSON.stringify(buildGeminiChatRequestBody(payload))})});
+    }
     const upstream={
       chat_completion_source:'makersuite',
       reverse_proxy:geminiBase(profile.url),
