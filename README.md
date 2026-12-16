@@ -1,4 +1,4 @@
-# Memo · TT版 2.5.28
+# Memo · TT版 2.5.29
 
 安装地址：https://github.com/cszgezi-lab/Memo-TT
 
