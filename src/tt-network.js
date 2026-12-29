@@ -52,7 +52,11 @@ export function createProductFetch(host, fetchImpl) {
   const productFetch=async (url,init={})=>{
     try{return await transport(url,init);}
     catch(error){
-      const target=new URL(url),native=host?.__TAURITAVERN__?.api&&!target.search&&!target.hash&&((target.pathname.endsWith('/models')&&init.method==='GET')||(target.pathname.endsWith('/chat/completions')&&(init.method??'POST')==='POST'));
+      let native=false;
+      try{
+        const target=new URL(url);
+        native=Boolean(host?.__TAURITAVERN__?.api&&!target.search&&!target.hash&&((target.pathname.endsWith('/models')&&init.method==='GET')||(target.pathname.endsWith('/chat/completions')&&(init.method??'POST')==='POST')));
+      }catch{/* keep original error when url is malformed */}
       // A rejected WebView fetch cannot distinguish CORS from DNS/TLS failures.
       // Record only the route, never raw URLs, request text or credentials.
       if(error&&typeof error==='object')error.details={...error.details,transport:native?'tt_native':'browser_direct'};
